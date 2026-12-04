@@ -1,70 +1,89 @@
-// Keyboard + mouse, in one place. WASD / arrows thrust, mouse aims, Space
-// boosts, E scans, M opens the system map, R restarts. Clicking a world
-// scans it from range; clicking empty space just aims the ship.
+// Keyboard and pointer input. Held keys steer, thrust, brake and interact; the
+// one-shot presses (start, pause, map) are queued as bit flags and taken once
+// by the loop, so a press between two frames is never lost or counted twice.
 
-export function makeInput(canvas) {
+export const ACTION_CONFIRM = 1;
+export const ACTION_PAUSE = 2;
+export const ACTION_MAP = 4;
+
+const TURN_LEFT = new Set(['ArrowLeft', 'KeyA']);
+const TURN_RIGHT = new Set(['ArrowRight', 'KeyD']);
+const THRUST = new Set(['ArrowUp', 'KeyW']);
+const BRAKE = new Set(['ArrowDown', 'KeyS']);
+const INTERACT = new Set(['KeyE']);
+const CONFIRM = new Set(['Space', 'Enter']);
+const PAUSE = new Set(['KeyP', 'Escape']);
+const MAP = new Set(['KeyM']);
+
+export function createInput(target) {
   const held = new Set();
-  const input = {
-    thrust: false, boost: false,
-    scanKey: false, mapKey: false, restartKey: false,
-    mouseX: 0, mouseY: 0, mouseDown: false, clicked: null,
-    clickedScan: false,
-    aimAngle(ship) {
-      // Aim at the mouse when it has moved; otherwise hold the ship's heading.
-      if (this.mouseX === 0 && this.mouseY === 0) return ship.angle;
-      const rect = canvas.getBoundingClientRect();
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      return Math.atan2(this.mouseY - cy, this.mouseX - cx);
-    },
-  };
+  let actions = 0;
 
-  const KEYMAP = {
-    KeyW: 'thrust', ArrowUp: 'thrust',
-    KeyS: 'thrust', ArrowDown: 'thrust',
-    Space: 'boost', KeyE: 'scan', KeyM: 'map', KeyR: 'restart',
-  };
-
-  function refreshThrust() {
-    input.thrust =
-      held.has('KeyW') || held.has('ArrowUp') ||
-      held.has('KeyS') || held.has('ArrowDown');
+  function press(code) {
+    if (CONFIRM.has(code)) {
+      actions |= ACTION_CONFIRM;
+      return true;
+    }
+    if (PAUSE.has(code)) {
+      actions |= ACTION_PAUSE;
+      return true;
+    }
+    if (MAP.has(code)) {
+      actions |= ACTION_MAP;
+      return true;
+    }
+    return false;
   }
 
-  window.addEventListener('keydown', (e) => {
-    if (e.repeat) return;
-    const action = KEYMAP[e.code];
-    if (!action) return;
-    e.preventDefault();
-    held.add(e.code);
-    if (action === 'thrust') refreshThrust();
-    if (action === 'boost') input.boost = true;
-    if (action === 'scan') input.scanKey = true;
-    if (action === 'map') input.mapKey = true;
-    if (action === 'restart') input.restartKey = true;
-  });
-  window.addEventListener('keyup', (e) => {
-    held.delete(e.code);
-    if (e.code === 'KeyW' || e.code === 'ArrowUp' || e.code === 'KeyS' || e.code === 'ArrowDown') {
-      refreshThrust();
+  window.addEventListener('keydown', (event) => {
+    if (event.repeat) {
+      if (THRUST.has(event.code) || TURN_LEFT.has(event.code) || TURN_RIGHT.has(event.code) || BRAKE.has(event.code) || INTERACT.has(event.code)) event.preventDefault();
+      return;
     }
-    if (e.code === 'Space') input.boost = false;
+    if (press(event.code)) {
+      event.preventDefault();
+      return;
+    }
+    if (TURN_LEFT.has(event.code) || TURN_RIGHT.has(event.code) || THRUST.has(event.code) || BRAKE.has(event.code) || INTERACT.has(event.code)) {
+      held.add(event.code);
+      event.preventDefault();
+    }
   });
-  canvas.addEventListener('mousemove', (e) => {
-    input.mouseX = e.clientX;
-    input.mouseY = e.clientY;
+  window.addEventListener('keyup', (event) => {
+    held.delete(event.code);
   });
-  canvas.addEventListener('mousedown', (e) => {
-    input.mouseDown = true;
-    input.mouseX = e.clientX;
-    input.mouseY = e.clientY;
-    input.clicked = { x: e.clientX, y: e.clientY };
-  });
-  window.addEventListener('mouseup', () => { input.mouseDown = false; });
+  // A key released while the tab is hidden never sends keyup: let go of everything on blur.
   window.addEventListener('blur', () => {
     held.clear();
-    input.thrust = false;
-    input.boost = false;
   });
-  return input;
+  target.addEventListener('pointerdown', () => {
+    actions |= ACTION_CONFIRM;
+  });
+
+  function hasAny(codes) {
+    for (const code of codes) if (held.has(code)) return true;
+    return false;
+  }
+
+  return {
+    /** -1 to turn left, 1 to turn right, 0 for neither or both. */
+    steer() {
+      return (hasAny(TURN_RIGHT) ? 1 : 0) - (hasAny(TURN_LEFT) ? 1 : 0);
+    },
+    thrust() {
+      return hasAny(THRUST);
+    },
+    brake() {
+      return hasAny(BRAKE);
+    },
+    interactHeld() {
+      return hasAny(INTERACT);
+    },
+    /** The one-shot presses since the last call, as ACTION_* flags. */
+    takeActions() {
+      const taken = actions;
+      actions = 0;
+      return taken;
+    },
+  };
 }

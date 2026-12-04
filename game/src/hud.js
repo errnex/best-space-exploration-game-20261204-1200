@@ -1,317 +1,272 @@
-// The HUD: mission card, resource figures, discovery log, minimap, fuel and
-// speed. Drawn on the same canvas so every screenshot carries the whole game
-// at a glance.
+// The heads-up display, drawn in the fixed 1280x720 logical space on top of
+// the world: a resource bar across the top, the twelve-mission list down the
+// left, a live minimap up the right, fuel and speed gauges at the bottom
+// left, the discovery log at the bottom right, and a prompt bar telling the
+// player what to do next. Everything is on screen at once.
+import { FUEL, HULL, PALETTE, FONT, VIEW } from './config.js';
 
-import { COLORS, VIEW_W, VIEW_H, MISSIONS } from './config.js';
-import { worldToScreen } from './render.js';
+const TWO_PI = Math.PI * 2;
+const SYSTEM_SPAN = 7000;
 
-const FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-
-export function drawHud(ctx, state, cam, time) {
-  paintTopBar(ctx, state);
-  paintMissionCard(ctx, state);
-  paintMinimap(ctx, state, cam);
-  paintGauges(ctx, state);
-  paintLog(ctx, state);
-  paintPrompt(ctx, state);
-  paintBanner(ctx, state, time);
-  if (state.showMap) paintSystemMap(ctx, state);
-  if (state.won) paintEndCard(ctx, state, true);
-  if (state.adrift) paintEndCard(ctx, state, false);
+function panel(context, x, y, w, h) {
+  context.fillStyle = PALETTE.panel;
+  context.fillRect(x, y, w, h);
+  context.strokeStyle = PALETTE.panelEdge;
+  context.lineWidth = 1;
+  context.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
 }
 
-function panel(ctx, x, y, w, h) {
-  ctx.fillStyle = COLORS.panel;
-  ctx.fillRect(x, y, w, h);
-  ctx.strokeStyle = COLORS.panelEdge;
-  ctx.lineWidth = 1;
-  ctx.strokeRect(x + 0.5, y + 0.5, w, h);
+function bar(context, x, y, w, h, frac, color, back) {
+  context.fillStyle = back;
+  context.fillRect(x, y, w, h);
+  context.fillStyle = color;
+  context.fillRect(x, y, Math.max(0, Math.min(1, frac)) * w, h);
 }
 
-function paintTopBar(ctx, state) {
-  panel(ctx, 0, 0, VIEW_W, 44);
-  ctx.fillStyle = COLORS.accent;
-  ctx.font = `bold 17px ${FONT}`;
-  ctx.textAlign = 'left';
-  ctx.fillText('VELA DRIFT', 16, 28);
-  ctx.fillStyle = COLORS.textDim;
-  ctx.font = `12px ${FONT}`;
-  ctx.fillText('KESTREL REACH SURVEY', 150, 28);
+export function createHud() {
+  const fonts = new Map();
 
-  const stat = (label, value, x) => {
-    ctx.fillStyle = COLORS.textDim;
-    ctx.font = `11px ${FONT}`;
-    ctx.textAlign = 'right';
-    ctx.fillText(label, x - 8, 18);
-    ctx.fillStyle = COLORS.text;
-    ctx.font = `bold 16px ${FONT}`;
-    ctx.fillText(value, x - 8, 36);
-  };
-  stat('SALVAGE', `${state.credits} cr`, 560);
-  stat('SURVEY DATA', `${state.data}`, 720);
-  stat('WORLDS', `${state.scannedCount}/7`, 860);
-  stat('TIME', fmtTime(state.time), 990);
-  ctx.fillStyle = state.missionsDone === 12 ? COLORS.green : COLORS.gold;
-  ctx.font = `bold 15px ${FONT}`;
-  ctx.textAlign = 'right';
-  ctx.fillText(`${state.missionsDone}/12 MISSIONS`, VIEW_W - 16, 28);
-}
+  function text(context, value, x, y, size, color, align, weight = 600) {
+    const key = `${weight}:${size}`;
+    if (!fonts.has(key)) fonts.set(key, `${weight} ${size}px ${FONT}`);
+    context.font = fonts.get(key);
+    context.fillStyle = color;
+    context.textAlign = align;
+    context.textBaseline = 'alphabetic';
+    context.fillText(value, x, y);
+  }
 
-function paintMissionCard(ctx, state) {
-  const x = 16, y = 60, w = 252;
-  const h = 34 + MISSIONS.length * 21 + 10;
-  panel(ctx, x, y, w, h);
-  ctx.fillStyle = COLORS.accent;
-  ctx.font = `bold 12px ${FONT}`;
-  ctx.textAlign = 'left';
-  ctx.fillText('MISSION CARD', x + 12, y + 22);
-  ctx.fillStyle = COLORS.gold;
-  ctx.textAlign = 'right';
-  ctx.fillText(`${state.missionsDone}/12`, x + w - 12, y + 22);
-  MISSIONS.forEach((m, i) => {
-    const done = state.missionProgress[m.id] >= m.target;
-    const yy = y + 44 + i * 21;
-    ctx.fillStyle = done ? COLORS.green : COLORS.text;
-    ctx.textAlign = 'left';
-    ctx.font = `12px ${FONT}`;
-    ctx.fillText(done ? '✓' : '·', x + 12, yy);
-    ctx.fillStyle = done ? COLORS.textDim : COLORS.text;
-    ctx.fillText(m.label, x + 30, yy);
-    if (!done && m.target > 1) {
-      ctx.fillStyle = COLORS.textDim;
-      ctx.textAlign = 'right';
-      ctx.fillText(`${Math.min(state.missionProgress[m.id], m.target)}/${m.target}`, x + w - 12, yy);
+  function drawTopBar(context, state) {
+    const y = 0;
+    const h = 46;
+    context.fillStyle = 'rgba(6, 10, 20, 0.85)';
+    context.fillRect(0, y, VIEW.width, h);
+    context.fillStyle = PALETTE.panelEdge;
+    context.fillRect(0, y + h - 1, VIEW.width, 1);
+    text(context, 'VELA DRIFT', 18, 30, 19, PALETTE.text, 'left', 800);
+    text(context, 'KESTREL REACH', 138, 30, 12, PALETTE.dim, 'left', 700);
+    let x = 330;
+    text(context, `CR ${state.credits}`, x, 30, 17, PALETTE.gold, 'left', 800);
+    x += 118;
+    text(context, `SURVEY ${Math.floor(state.totalSurvey)}%`, x, 30, 17, PALETTE.cyan, 'left', 800);
+    x += 138;
+    text(context, 'FUEL', x, 30, 12, PALETTE.muted, 'left', 700);
+    bar(context, x + 44, 17, 90, 13, state.fuel / FUEL.max, state.fuel < 20 ? PALETTE.red : PALETTE.gold, 'rgba(255,255,255,0.12)');
+    text(context, `${Math.floor(state.fuel)}`, x + 142, 30, 14, PALETTE.text, 'left', 700);
+    x += 192;
+    text(context, 'HULL', x, 30, 12, PALETTE.muted, 'left', 700);
+    bar(context, x + 44, 17, 90, 13, state.hull / HULL.max, state.hull < 30 ? PALETTE.red : PALETTE.green, 'rgba(255,255,255,0.12)');
+    text(context, `${Math.floor(state.hull)}`, x + 142, 30, 14, PALETTE.text, 'left', 700);
+    x += 192;
+    const total = Math.floor(state.time);
+    const clock = `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+    text(context, `T+ ${clock}`, x, 30, 16, PALETTE.text, 'left', 700);
+    const done = state.missions.filter((m) => m.done).length;
+    text(context, `MISSIONS ${done}/12`, VIEW.width - 18, 30, 16, done === 12 ? PALETTE.green : PALETTE.text, 'right', 800);
+  }
+
+  function drawMissionList(context, state) {
+    const x = 16;
+    const y = 58;
+    const w = 252;
+    const h = 34 + state.missions.length * 21;
+    panel(context, x, y, w, h);
+    text(context, 'MISSIONS — 12 TO COMPLETE', x + 12, y + 22, 12, PALETTE.muted, 'left', 700);
+    for (let i = 0; i < state.missions.length; i += 1) {
+      const m = state.missions[i];
+      const rowY = y + 46 + i * 21;
+      text(context, m.done ? '✓' : '○', x + 14, rowY, 14, m.done ? PALETTE.green : PALETTE.dim, 'left', 700);
+      let label = m.label;
+      if (m.id === 'salvage-two' && !m.done) label += `  (${state.salvagedCount}/2)`;
+      if (m.id === 'bank-credits' && !m.done) label += `  (${Math.min(state.credits, 600)}/600)`;
+      text(context, label, x + 34, rowY, 13, m.done ? PALETTE.dim : PALETTE.text, 'left', 600);
     }
-  });
-}
-
-function paintMinimap(ctx, state, cam) {
-  const x = VIEW_W - 216, y = 60, w = 200, h = 150;
-  panel(ctx, x, y, w, h);
-  ctx.fillStyle = COLORS.accent;
-  ctx.font = `bold 12px ${FONT}`;
-  ctx.textAlign = 'left';
-  ctx.fillText('SYSTEM MAP', x + 10, y + 18);
-  const mapX = (wx) => x + 10 + ((wx + 3200) / 6400) * (w - 20);
-  const mapY = (wy) => y + 26 + ((wy + 2300) / 4600) * (h - 36);
-  for (const p of state.world.planets) {
-    ctx.fillStyle = p.scanned ? COLORS.green : p.surface;
-    ctx.beginPath();
-    ctx.arc(mapX(p.x), mapY(p.y), p.scanned ? 4 : 3, 0, Math.PI * 2);
-    ctx.fill();
   }
-  ctx.fillStyle = COLORS.gold;
-  ctx.beginPath();
-  ctx.arc(mapX(-900), mapY(350), 3, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = COLORS.accent;
-  ctx.fillRect(mapX(0) - 2, mapY(0) - 2, 4, 4);
-  // Ship marker + view frame.
-  const sx = mapX(state.ship.x), sy = mapY(state.ship.y);
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.moveTo(sx, sy - 5);
-  ctx.lineTo(sx + 4, sy + 4);
-  ctx.lineTo(sx - 4, sy + 4);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(220,239,255,0.35)';
-  ctx.strokeRect(sx - 14, sy - 8, 28, 16);
-  ctx.fillStyle = COLORS.textDim;
-  ctx.font = `10px ${FONT}`;
-  ctx.textAlign = 'left';
-  ctx.fillText('M — FULL MAP', x + 10, y + h - 8);
-}
 
-function gaugeBar(ctx, x, y, w, h, frac, color, label, valueText) {
-  ctx.fillStyle = COLORS.textDim;
-  ctx.font = `11px ${FONT}`;
-  ctx.textAlign = 'left';
-  ctx.fillText(label, x, y - 4);
-  if (valueText) {
-    ctx.fillStyle = COLORS.text;
-    ctx.font = `bold 11px ${FONT}`;
-    ctx.textAlign = 'right';
-    ctx.fillText(valueText, x + w, y - 4);
+  function drawMinimap(context, state, ship) {
+    const x = VIEW.width - 176;
+    const y = 58;
+    const w = 160;
+    const h = 160;
+    panel(context, x, y, w, h);
+    text(context, 'SYSTEM MAP  (M)', x + 10, y + 18, 11, PALETTE.muted, 'left', 700);
+    const cx = x + w / 2;
+    const cy = y + 14 + (h - 14) / 2;
+    const scale = (w - 28) / SYSTEM_SPAN;
+    const plot = (wx, wy) => [cx + wx * scale, cy + wy * scale];
+    context.strokeStyle = 'rgba(140, 170, 220, 0.18)';
+    context.lineWidth = 1;
+    for (const p of state.planets) {
+      context.beginPath();
+      context.arc(cx, cy, p.def.orbit * scale, 0, TWO_PI);
+      context.stroke();
+    }
+    let px;
+    let py;
+    [px, py] = plot(0, 0);
+    context.fillStyle = '#ffd97a';
+    context.beginPath();
+    context.arc(px, py, 4, 0, TWO_PI);
+    context.fill();
+    for (const p of state.planets) {
+      [px, py] = plot(p.x, p.y);
+      context.fillStyle = p.def.day;
+      context.beginPath();
+      context.arc(px, py, p.done ? 3.5 : 2.5, 0, TWO_PI);
+      context.fill();
+    }
+    for (const s of state.stations) {
+      [px, py] = plot(s.x, s.y);
+      context.fillStyle = '#e8f0ff';
+      context.fillRect(px - 2.5, py - 2.5, 5, 5);
+    }
+    for (const wr of state.wrecks) {
+      if (wr.salvaged) continue;
+      [px, py] = plot(wr.x, wr.y);
+      context.fillStyle = PALETTE.gold;
+      context.beginPath();
+      context.moveTo(px, py - 3.5);
+      context.lineTo(px + 3.5, py + 3);
+      context.lineTo(px - 3.5, py + 3);
+      context.closePath();
+      context.fill();
+    }
+    if (!state.anomaly.charted) {
+      [px, py] = plot(state.anomaly.x, state.anomaly.y);
+      context.fillStyle = PALETTE.magenta;
+      context.beginPath();
+      context.moveTo(px, py - 4);
+      context.lineTo(px + 4, py);
+      context.lineTo(px, py + 4);
+      context.lineTo(px - 4, py);
+      context.closePath();
+      context.fill();
+    }
+    [px, py] = plot(ship.x, ship.y);
+    context.save();
+    context.translate(px, py);
+    context.rotate(ship.angle);
+    context.fillStyle = '#ffffff';
+    context.beginPath();
+    context.moveTo(6, 0);
+    context.lineTo(-4, -4);
+    context.lineTo(-4, 4);
+    context.closePath();
+    context.fill();
+    context.restore();
   }
-  ctx.fillStyle = 'rgba(255,255,255,0.12)';
-  ctx.fillRect(x, y, w, h);
-  ctx.fillStyle = color;
-  ctx.fillRect(x, y, Math.max(0, Math.min(1, frac)) * w, h);
-  ctx.strokeStyle = 'rgba(220,239,255,0.35)';
-  ctx.strokeRect(x + 0.5, y + 0.5, w, h);
-}
 
-function paintGauges(ctx, state) {
-  const x = VIEW_W - 216, y = 222, w = 200, h = 92;
-  panel(ctx, x, y, w, h);
-  gaugeBar(ctx, x + 12, y + 26, w - 24, 12, state.ship.fuel / 100, '#ffb347', 'FUEL',
-    `${Math.round(state.ship.fuel)}%`);
-  const speed = Math.hypot(state.ship.vx, state.ship.vy);
-  gaugeBar(ctx, x + 12, y + 56, w - 24, 12, Math.min(1, speed / 520), '#7fe3ff', 'SPEED',
-    `${Math.round(speed)} u/s`);
-  ctx.fillStyle = state.ship.fuel < 20 ? COLORS.red : COLORS.textDim;
-  ctx.font = `11px ${FONT}`;
-  ctx.textAlign = 'left';
-  ctx.fillText(state.ship.fuel < 20 ? 'LOW FUEL — DOCK AT RELAY K-7' : 'SSV HALCYON · SURVEY SKIFF', x + 12, y + 84);
-}
-
-function paintLog(ctx, state) {
-  const x = 16, y = VIEW_H - 148, w = 430, h = 132;
-  panel(ctx, x, y, w, h);
-  ctx.fillStyle = COLORS.accent;
-  ctx.font = `bold 12px ${FONT}`;
-  ctx.textAlign = 'left';
-  ctx.fillText('DISCOVERY LOG', x + 12, y + 20);
-  const entries = state.log.slice(-5);
-  entries.forEach((e, i) => {
-    const yy = y + 42 + i * 20;
-    ctx.fillStyle = COLORS.gold;
-    ctx.font = `11px ${FONT}`;
-    ctx.fillText(e.t, x + 12, yy);
-    ctx.fillStyle = e.hot ? COLORS.green : COLORS.text;
-    ctx.fillText(e.msg, x + 62, yy);
-  });
-  if (entries.length === 0) {
-    ctx.fillStyle = COLORS.textDim;
-    ctx.fillText('No discoveries yet — fly to a world and press E to scan.', x + 12, y + 42);
+  function drawGauges(context, state, ship) {
+    const x = 16;
+    const y = VIEW.height - 108;
+    const w = 250;
+    const h = 92;
+    panel(context, x, y, w, h);
+    text(context, 'SKIFF VELA', x + 12, y + 21, 12, PALETTE.muted, 'left', 700);
+    const speed = Math.hypot(ship.vx, ship.vy);
+    text(context, 'FUEL', x + 12, y + 44, 12, PALETTE.muted, 'left', 700);
+    bar(context, x + 62, y + 33, 130, 12, state.fuel / FUEL.max, state.fuel < 20 ? PALETTE.red : PALETTE.gold, 'rgba(255,255,255,0.12)');
+    text(context, `${Math.floor(state.fuel)} / 100`, x + 200, y + 44, 12, PALETTE.text, 'left', 700);
+    text(context, 'SPEED', x + 12, y + 66, 12, PALETTE.muted, 'left', 700);
+    bar(context, x + 62, y + 55, 130, 12, speed / 360, PALETTE.cyan, 'rgba(255,255,255,0.12)');
+    text(context, `${Math.floor(speed)}`, x + 200, y + 66, 12, PALETTE.text, 'left', 700);
+    if (state.fuel <= 0) {
+      const left = Math.max(0, Math.ceil(8 - state.rescueTimer));
+      text(context, `OUT OF FUEL — RESCUE TUG IN ${left}s`, x + 12, y + 86, 12, PALETTE.red, 'left', 800);
+    } else if (state.fuel < 20) {
+      text(context, 'FUEL LOW — DOCK AT A STATION', x + 12, y + 86, 12, PALETTE.red, 'left', 800);
+    } else {
+      text(context, 'THRUST W · BRAKE S · SCAN E', x + 12, y + 86, 11, PALETTE.dim, 'left', 600);
+    }
   }
-}
 
-function paintPrompt(ctx, state) {
-  const p = state.prompt;
-  if (!p || state.showMap) return;
-  ctx.font = `bold 14px ${FONT}`;
-  const w = ctx.measureText(p).width + 32;
-  const x = (VIEW_W - w) / 2, y = VIEW_H - 46;
-  panel(ctx, x, y, w, 30);
-  ctx.fillStyle = COLORS.text;
-  ctx.textAlign = 'center';
-  ctx.fillText(p, VIEW_W / 2, y + 20);
-}
-
-function paintBanner(ctx, state, time) {
-  if (!state.banner || time > state.banner.until) return;
-  const a = Math.min(1, (state.banner.until - time) * 2);
-  ctx.save();
-  ctx.globalAlpha = a;
-  ctx.font = `bold 30px ${FONT}`;
-  const w = ctx.measureText(state.banner.text).width + 60;
-  const x = (VIEW_W - w) / 2, y = 150;
-  ctx.fillStyle = 'rgba(6, 12, 26, 0.82)';
-  ctx.fillRect(x, y, w, 52);
-  ctx.strokeStyle = state.banner.good ? COLORS.green : COLORS.gold;
-  ctx.lineWidth = 2;
-  ctx.strokeRect(x + 0.5, y + 0.5, w, 52);
-  ctx.fillStyle = state.banner.good ? COLORS.green : COLORS.gold;
-  ctx.textAlign = 'center';
-  ctx.fillText(state.banner.text, VIEW_W / 2, y + 35);
-  ctx.font = `13px ${FONT}`;
-  ctx.fillStyle = COLORS.text;
-  if (state.banner.sub) ctx.fillText(state.banner.sub, VIEW_W / 2, y + 74);
-  ctx.restore();
-}
-
-function paintSystemMap(ctx, state) {
-  ctx.fillStyle = 'rgba(3, 6, 16, 0.88)';
-  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-  ctx.fillStyle = COLORS.accent;
-  ctx.font = `bold 22px ${FONT}`;
-  ctx.textAlign = 'center';
-  ctx.fillText('KESTREL REACH — SYSTEM MAP', VIEW_W / 2, 70);
-  ctx.fillStyle = COLORS.textDim;
-  ctx.font = `13px ${FONT}`;
-  ctx.fillText('7 worlds · 2 sites · fly anywhere — fuel is the only limit (M to close)', VIEW_W / 2, 94);
-  const mx = (wx) => 140 + ((wx + 3200) / 6400) * (VIEW_W - 280);
-  const my = (wy) => 130 + ((wy + 2300) / 4600) * (VIEW_H - 260);
-  // Route lines from Relay to every world.
-  ctx.strokeStyle = 'rgba(127, 227, 255, 0.25)';
-  ctx.setLineDash([5, 7]);
-  for (const p of state.world.planets) {
-    ctx.beginPath();
-    ctx.moveTo(mx(0), my(0));
-    ctx.lineTo(mx(p.x), my(p.y));
-    ctx.stroke();
+  function drawLog(context, state) {
+    const w = 372;
+    const x = VIEW.width - w - 16;
+    const y = VIEW.height - 124;
+    const h = 108;
+    panel(context, x, y, w, h);
+    text(context, 'DISCOVERY LOG', x + 12, y + 21, 12, PALETTE.muted, 'left', 700);
+    const lines = state.log.slice(-4);
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      text(context, line.at, x + 12, y + 44 + i * 19, 12, PALETTE.dim, 'left', 600);
+      text(context, line.text, x + 56, y + 44 + i * 19, 12, i === lines.length - 1 ? PALETTE.text : PALETTE.muted, 'left', 600);
+    }
   }
-  ctx.setLineDash([]);
-  for (const p of state.world.planets) {
-    ctx.fillStyle = p.surface;
-    ctx.beginPath();
-    ctx.arc(mx(p.x), my(p.y), 20, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = p.scanned ? COLORS.green : COLORS.panelEdge;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.fillStyle = COLORS.text;
-    ctx.font = `bold 13px ${FONT}`;
-    ctx.textAlign = 'center';
-    ctx.fillText(p.name, mx(p.x), my(p.y) - 28);
-    ctx.fillStyle = p.scanned ? COLORS.green : COLORS.textDim;
-    ctx.font = `11px ${FONT}`;
-    ctx.fillText(p.scanned ? `SURVEYED · +${p.yield} ${p.resource}` : `${p.blurb}`, mx(p.x), my(p.y) + 36);
+
+  function drawPrompt(context, state, ship, screen) {
+    if (screen !== 'play') return;
+    const near = state.planets
+      .map((p) => ({ p, gap: Math.hypot(ship.x - p.x, ship.y - p.y) - p.def.radius }))
+      .sort((a, b) => a.gap - b.gap)[0];
+    const nearStation = state.stations
+      .map((s) => ({ s, gap: Math.hypot(ship.x - s.x, ship.y - s.y) - s.def.radius }))
+      .sort((a, b) => a.gap - b.gap)[0];
+    const nearWreck = state.wrecks
+      .filter((w) => !w.salvaged)
+      .map((w) => ({ w, gap: Math.hypot(ship.x - w.x, ship.y - w.y) - w.def.radius }))
+      .sort((a, b) => a.gap - b.gap)[0];
+    const anomalyGap = Math.hypot(ship.x - state.anomaly.x, ship.y - state.anomaly.y) - state.anomaly.def.radius;
+
+    let prompt = 'W A S D fly · E scan / salvage · M system map · P pause';
+    if (state.beam.active && state.beam.kind === 'scan' && near && !near.p.done) {
+      prompt = `Scanning ${near.p.def.name} — ${Math.floor(near.p.survey)}%  (hold E)`;
+    } else if (state.beam.active && state.beam.kind === 'salvage') {
+      prompt = 'Salvaging wreck… hold E';
+    } else if (state.beam.active && state.beam.kind === 'anomaly') {
+      prompt = 'Charting the Hollow Signal… hold E';
+    } else if (near && near.gap <= 170 && !near.p.done) {
+      prompt = `Hold E to scan ${near.p.def.name}  (${Math.floor(near.p.survey)}% surveyed)`;
+    } else if (nearWreck && nearWreck.gap <= 120) {
+      prompt = `Hold E to salvage ${nearWreck.w.def.name}  (+60 cr)`;
+    } else if (!state.anomaly.charted && anomalyGap <= 150) {
+      prompt = 'Hold E to chart the Hollow Signal  (+100 cr)';
+    } else if (nearStation && nearStation.gap <= 90) {
+      const speed = Math.hypot(ship.vx, ship.vy);
+      prompt = speed <= 80
+        ? `Docked at ${nearStation.s.def.name} — tanks full`
+        : `Slow below 80 to dock at ${nearStation.s.def.name} (S to brake)`;
+    } else if (near && near.p.done) {
+      prompt = `${near.p.def.name} surveyed. Pick a new world on the map (M).`;
+    }
+    const width = Math.min(760, 40 + prompt.length * 8.4);
+    const x = (VIEW.width - width) / 2;
+    const y = VIEW.height - 40;
+    context.fillStyle = 'rgba(6, 10, 20, 0.8)';
+    context.fillRect(x, y, width, 28);
+    context.strokeStyle = PALETTE.panelEdge;
+    context.lineWidth = 1;
+    context.strokeRect(x + 0.5, y + 0.5, width - 1, 27);
+    text(context, prompt, VIEW.width / 2, y + 19, 14, PALETTE.text, 'center', 600);
   }
-  ctx.fillStyle = COLORS.accent;
-  ctx.fillRect(mx(0) - 4, my(0) - 4, 8, 8);
-  ctx.fillStyle = COLORS.text;
-  ctx.fillText('RELAY K-7', mx(0), my(0) - 16);
-  ctx.fillStyle = COLORS.gold;
-  ctx.beginPath();
-  ctx.arc(mx(-900), my(350), 6, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillText('SHATTERED BELT', mx(-900), my(350) - 16);
-  const sx = mx(state.ship.x), sy = my(state.ship.y);
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.moveTo(sx, sy - 8);
-  ctx.lineTo(sx + 6, sy + 6);
-  ctx.lineTo(sx - 6, sy + 6);
-  ctx.closePath();
-  ctx.fill();
-}
 
-function paintEndCard(ctx, state, won) {
-  ctx.fillStyle = 'rgba(3, 6, 16, 0.72)';
-  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-  const w = 560, h = 300, x = (VIEW_W - w) / 2, y = (VIEW_H - h) / 2;
-  panel(ctx, x, y, w, h);
-  ctx.textAlign = 'center';
-  ctx.fillStyle = won ? COLORS.green : COLORS.red;
-  ctx.font = `bold 30px ${FONT}`;
-  ctx.fillText(won ? 'SURVEY COMPLETE' : 'ADRIFT IN THE REACH', VIEW_W / 2, y + 56);
-  ctx.fillStyle = COLORS.text;
-  ctx.font = `14px ${FONT}`;
-  ctx.fillText(
-    won ? 'All 12 missions done. The Kestrel Reach is charted — every world, every site.'
-        : 'Fuel tanks dry. A rescue tug is on its way from Relay K-7 — mind the gauge next time.',
-    VIEW_W / 2, y + 92);
-  const rows = [
-    ['SALVAGE EARNED', `${state.credits} cr`],
-    ['SURVEY DATA', `${state.data}`],
-    ['WORLDS SURVEYED', `${state.scannedCount} / 7`],
-    ['MISSIONS', `${state.missionsDone} / 12`],
-    ['MISSION TIME', fmtTime(state.time)],
-  ];
-  rows.forEach((r, i) => {
-    const yy = y + 132 + i * 28;
-    ctx.fillStyle = COLORS.textDim;
-    ctx.textAlign = 'left';
-    ctx.fillText(r[0], x + 60, yy);
-    ctx.fillStyle = COLORS.text;
-    ctx.textAlign = 'right';
-    ctx.font = `bold 14px ${FONT}`;
-    ctx.fillText(r[1], x + w - 60, yy);
-    ctx.font = `14px ${FONT}`;
-  });
-  ctx.fillStyle = COLORS.gold;
-  ctx.font = `bold 14px ${FONT}`;
-  ctx.textAlign = 'center';
-  ctx.fillText('Press R to fly again', VIEW_W / 2, y + h - 24);
-}
+  function drawMapBanner(context) {
+    const width = 560;
+    const x = (VIEW.width - width) / 2;
+    const y = 58;
+    context.fillStyle = 'rgba(6, 10, 20, 0.85)';
+    context.fillRect(x, y, width, 34);
+    context.strokeStyle = PALETTE.panelEdge;
+    context.lineWidth = 1;
+    context.strokeRect(x + 0.5, y + 0.5, width - 1, 33);
+    text(context, 'SYSTEM MAP — THE WHOLE KESTREL REACH  (M to return to the skiff)', VIEW.width / 2, y + 22, 13, PALETTE.text, 'center', 700);
+  }
 
-export function fmtTime(t) {
-  const m = Math.floor(t / 60);
-  const s = Math.floor(t % 60);
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
+  /** Draw every HUD element for a play frame. */
+  function draw(context, state, ship, screen, mapMode) {
+    if (screen === 'title' || screen === 'complete') return;
+    drawTopBar(context, state);
+    if (mapMode) {
+      drawMapBanner(context);
+      return;
+    }
+    drawMissionList(context, state);
+    drawMinimap(context, state, ship);
+    drawGauges(context, state, ship);
+    drawLog(context, state);
+    drawPrompt(context, state, ship, screen);
+  }
 
-export { worldToScreen };
+  return { draw };
+}

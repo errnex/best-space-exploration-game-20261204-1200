@@ -1,105 +1,102 @@
-// Vela Drift — tuning and the Kestrel Reach system.
-// Distances are world units; one unit is about a metre of space.
+// Vela Drift — every tuning number, colour and piece of fiction in one place.
+// The playfield is a fixed 1280x720 logical area; the renderer scales it to the
+// window, so no rule below depends on the screen size.
 
-export const VIEW_W = 1280;
-export const VIEW_H = 720;
+export const VIEW = { width: 1280, height: 720 };
 
-export const COLORS = {
-  spaceTop: '#04050d',
-  spaceMid: '#0a0e24',
-  spaceBot: '#101a33',
-  panel: 'rgba(6, 12, 26, 0.78)',
-  panelEdge: 'rgba(120, 200, 255, 0.35)',
-  accent: '#7fe3ff',
-  accentDim: '#4aa8c8',
-  gold: '#ffd479',
-  green: '#8dff9e',
-  red: '#ff7d6b',
-  text: '#dcefff',
-  textDim: '#8fb0c9',
+/** The simulation's fixed step, in seconds: 60 updates a second whatever the display's rate. */
+export const STEP = 1 / 60;
+
+/** The Kestrel Reach is 7,000 world units across; the star sits at its centre. */
+export const SYSTEM_RADIUS = 3500;
+
+export const SHIP = {
+  turn: 3.6,
+  thrust: 300,
+  brake: 3.2,
+  drag: 0.22,
+  maxSpeed: 360,
+  radius: 13,
 };
 
-// The light source: every planet is shaded from this direction.
-export const SUN = { x: -2600, y: -1900 };
+export const FUEL = {
+  max: 100,
+  thrustDrain: 5,
+  scanDrain: 1.5,
+  rescueSeconds: 8,
+  rescueCost: 50,
+  rescueFuel: 50,
+};
 
-function world(id, name, kind, x, y, r, surface, dark, glow, blurb, resource, yieldAmt, rings) {
-  return {
-    id, name, kind, x, y, r,
-    surface, dark, glow, blurb, resource, yield: yieldAmt,
-    rings: Boolean(rings),
-  };
-}
+export const HULL = { max: 100 };
 
-// The seven worlds of the Reach, in survey order.
-export const PLANETS = [
-  world('theros', 'THEROS', 'lava', -1500, -900, 150,
-    '#c1440e', '#5e1d05', '#ff7a2a',
-    'basalt plains, helium-3 vents', 'HELIUM-3', 140),
-  world('mirell', 'MIRELL', 'ocean', 1250, -1150, 170,
-    '#1d7fb8', '#0a3550', '#5fc4ff',
-    'planet-wide ocean, kelp reefs', 'KELP BIOMASS', 110),
-  world('karst', 'KARST', 'desert', 2100, 350, 130,
-    '#d9a441', '#7a4d12', '#ffcf6e',
-    'dune seas, buried ruins', 'RELIC ALLOY', 180),
-  world('vey', 'VEY', 'ice', -400, 1250, 120,
-    '#bfe6f2', '#4d7d94', '#cfeeff',
-    'glacier fields, cryo vents', 'CRYO ICE', 90),
-  world('ostrum', 'OSTRUM', 'gas', 2650, -1750, 260,
-    '#d8b06a', '#7a5a28', '#ffe1a1',
-    'storm bands, ring shepherds', 'HYDROGEN', 160, true),
-  world('pell', 'PELL', 'jungle', -2350, 900, 105,
-    '#3fae5a', '#14532a', '#9dffb0',
-    'canopy continents, spore seas', 'SPORE SAMPLES', 200),
-  world('hald', 'HALD', 'rock', 700, 1750, 95,
-    '#9a8f88', '#453c38', '#d8c9c0',
-    'cratered highlands, iron veins', 'IRON ORE', 80),
+export const SCAN = { range: 170, rate: 14, reward: 25 };
+
+export const SALVAGE = { range: 120, seconds: 2.5, reward: 60 };
+
+export const ANOMALY = { range: 150, seconds: 5, reward: 100 };
+
+export const DOCK = { range: 90, maxSpeed: 80, repair: 30 };
+
+/** Seven worlds, nearest the star first. Orbit and radius are world units. */
+export const WORLDS = [
+  { id: 'cinder', name: 'Cinder', kind: 'Scorched rock', orbit: 520, radius: 34, day: '#ff9a3c', night: '#2a1210', land: '#7a3b1e', bands: 0, blotches: 7 },
+  { id: 'veyla', name: 'Veyla', kind: 'Dune world', orbit: 900, radius: 46, day: '#f2c14e', night: '#241a08', land: '#a97e2c', bands: 2, blotches: 9 },
+  { id: 'mirell', name: 'Mirell', kind: 'Ocean world', orbit: 1280, radius: 52, day: '#4fc3f7', night: '#06121f', land: '#1d6f5c', bands: 0, blotches: 6 },
+  { id: 'halcyon', name: 'Halcyon', kind: 'Garden world', orbit: 1650, radius: 58, day: '#7ee2a0', night: '#0a1f14', land: '#2f7d4f', bands: 0, blotches: 8 },
+  { id: 'rook', name: 'Rook', kind: 'Ringed giant', orbit: 2150, radius: 112, day: '#f7d774', night: '#241a05', land: '#c98f3d', bands: 5, blotches: 10, rings: true },
+  { id: 'sable', name: 'Sable', kind: 'Ice world', orbit: 2700, radius: 44, day: '#cfe8ff', night: '#0d1622', land: '#8fb4d6', bands: 1, blotches: 7 },
+  { id: 'wraith', name: 'Wraith', kind: 'Frozen dwarf', orbit: 3300, radius: 26, day: '#c9b8ff', night: '#120e22', land: '#6f5da8', bands: 0, blotches: 5 },
 ];
 
-// The two sites worth reaching besides the worlds.
-export const SITES = [
-  {
-    id: 'relay', name: 'RELAY K-7', kind: 'station', x: 0, y: 0, r: 60,
-    blurb: 'home base — refuel and repair here',
-  },
-  {
-    id: 'belt', name: 'SHATTERED BELT', kind: 'belt', x: -900, y: 350, r: 320,
-    blurb: 'asteroid field — rich salvage, rough flying',
-  },
+export const STATIONS = [
+  { id: 'harbor', name: 'Harbor Light', orbit: 1860, angle: 0.6, radius: 26 },
+  { id: 'wayfarer', name: 'Wayfarer Rest', orbit: 2920, angle: 3.8, radius: 26 },
 ];
 
-// Playable bounds, centred on Relay K-7.
-export const WORLD = { w: 6400, h: 4600, cx: 0, cy: 0 };
+export const WRECKS = [
+  { id: 'folly', name: "Kestrel's Folly", orbit: 1080, angle: 2.4, radius: 18 },
+  { id: 'silence', name: 'The Long Silence', orbit: 1980, angle: 5.1, radius: 18 },
+  { id: 'courier', name: 'Courier Nine', orbit: 3050, angle: 1.2, radius: 18 },
+];
 
-// 12 missions: one survey per world, plus five career goals.
+export const ANOMALY_DEF = { name: 'The Hollow Signal', orbit: 2450, angle: 4.4, radius: 22 };
+
+/** The asteroid belt sits between Rook and Sable. */
+export const BELT = { inner: 2350, outer: 2570, count: 90 };
+
+/** The twelve missions. Survey seven worlds, dock twice, salvage twice, chart the
+ *  anomaly, and bank enough credits to fund the survey. */
 export const MISSIONS = [
-  { id: 'scan-theros', label: 'Survey THEROS', target: 1 },
-  { id: 'scan-mirell', label: 'Survey MIRELL', target: 1 },
-  { id: 'scan-karst', label: 'Survey KARST', target: 1 },
-  { id: 'scan-vey', label: 'Survey VEY', target: 1 },
-  { id: 'scan-ostrum', label: 'Survey OSTRUM', target: 1 },
-  { id: 'scan-pell', label: 'Survey PELL', target: 1 },
-  { id: 'scan-hald', label: 'Survey HALD', target: 1 },
-  { id: 'salvage-300', label: 'Collect 300 salvage', target: 300 },
-  { id: 'salvage-800', label: 'Collect 800 salvage', target: 800 },
-  { id: 'scan-belt', label: 'Chart the SHATTERED BELT', target: 1 },
-  { id: 'dock-relay', label: 'Dock at RELAY K-7', target: 1 },
-  { id: 'data-500', label: 'Bank 500 survey data', target: 500 },
+  { id: 'survey-cinder', label: 'Survey Cinder' },
+  { id: 'survey-veyla', label: 'Survey Veyla' },
+  { id: 'survey-mirell', label: 'Survey Mirell' },
+  { id: 'survey-halcyon', label: 'Survey Halcyon' },
+  { id: 'survey-rook', label: 'Survey Rook' },
+  { id: 'survey-sable', label: 'Survey Sable' },
+  { id: 'survey-wraith', label: 'Survey Wraith' },
+  { id: 'dock-harbor', label: 'Dock at Harbor Light' },
+  { id: 'dock-wayfarer', label: 'Dock at Wayfarer Rest' },
+  { id: 'salvage-two', label: 'Salvage two wrecks' },
+  { id: 'chart-anomaly', label: 'Chart the Hollow Signal' },
+  { id: 'bank-credits', label: 'Bank 600 credits' },
 ];
 
-export const SHIP_TUNING = {
-  thrust: 420,        // acceleration in units / s^2
-  boostMult: 2.1,     // Space boost multiplier
-  drag: 0.35,         // velocity damping per second
-  maxSpeed: 520,
-  turnRate: 3.4,      // radians per second toward the mouse aim
-  fuelMax: 100,
-  fuelBurn: 1.6,      // per second at full thrust
-  fuelBoostBurn: 4.5,
-  scanRange: 340,     // from a planet's edge
-  scanTime: 1.4,      // seconds to finish a scan
-  pickupRange: 46,
-  dockRange: 130,
+export const PALETTE = {
+  backdrop: '#05070f',
+  panel: 'rgba(8, 14, 28, 0.78)',
+  panelEdge: 'rgba(126, 180, 255, 0.35)',
+  text: '#e8f0ff',
+  muted: '#93a5c4',
+  dim: '#5d6f8f',
+  gold: '#f2c94c',
+  green: '#7ee2a0',
+  red: '#ff6b5e',
+  cyan: '#4fc3f7',
+  magenta: '#e08cff',
 };
 
-// Drifting resource shards scattered through the Reach.
-export const SALVAGE_NODES = 26;
+export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+
+/** Where the best survey percentage is kept between visits (this browser only). */
+export const BEST_KEY = 'vela-drift.best-survey';

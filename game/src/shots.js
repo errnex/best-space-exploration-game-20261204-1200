@@ -1,142 +1,135 @@
-// Deterministic screenshot setups (?shot=cover|survey|map|belt&seed=N).
-// A shot freezes the ship and pre-fills the log, missions and resources so the
-// screenshot shows the game mid-survey, exactly as a player would see it.
-// Figures are set AFTER the discoveries, then salvage/data progress is derived
-// from them, so every number on screen agrees with every other.
+// The four deterministic screenshot scenes behind ?shot=cover|scan|map|belt.
+// Each one stages a state a real game can reach — a title screen over the
+// system, a mid-scan moment, the full system map, and the belt with its
+// anomaly — from the same seeded system, so the same seed always gives the
+// same frame.
+import { SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 
-import { SHIP_TUNING } from './config.js';
-
-function fillLog(state, entries) {
-  // entries: [clock, message, hot?] — the clock is the mission time shown.
-  state.log = entries.map(([t, msg, hot]) => ({ t, msg, hot: Boolean(hot) }));
+function planetById(system, id) {
+  return system.state.planets.find((p) => p.def.id === id);
 }
 
-function markSurveyed(state, planetId) {
-  const p = state.world.planets.find((w) => w.id === planetId);
-  if (!p || p.scanned) return;
-  p.scanned = true;
-  state.scannedCount++;
-}
-
-function deriveProgress(state) {
-  state.missionProgress['salvage-300'] = Math.min(300, state.credits);
-  state.missionProgress['salvage-800'] = Math.min(800, state.credits);
-  state.missionProgress['data-500'] = Math.min(500, state.data);
-  for (const p of state.world.planets) {
-    if (p.scanned) state.missionProgress[`scan-${p.id}`] = 1;
+function seedLog(system, entries) {
+  // The log keeps its own clock: stage the entries at plausible mission times.
+  for (const [time, text] of entries) {
+    system.state.time = time;
+    system.pushLog(text);
   }
-  // Recompute the mission tally after the preset filled progress in.
-  state.missionsDone = state.missionDefs.filter((m) => {
-    return state.missionProgress[m.id] >= m.target;
-  }).length;
-  // Park the camera exactly on the ship so the first frame is the composition.
-  state.cam.x = state.ship.x;
-  state.cam.y = state.ship.y;
-  state.cam.zoom = 1;
-  state.scanRange = SHIP_TUNING.scanRange;
 }
 
-export function applyShot(state, name) {
-  const ship = state.ship;
-  const world = state.world;
-  state.frozen = true; // physics paused: the composition never drifts mid-shot
-  state.showMap = false;
-  state.scanTarget = null;
-  state.scanProgress = 0;
+/**
+ * Set `app` to the named scene. `app` is the live game object from main.js:
+ * its system, ship, screen setter, map setter and camera snap.
+ */
+export function stageShot(name, app) {
+  const system = app.system;
+  const ship = app.ship;
+  system.reset();
+  const halcyon = planetById(system, 'halcyon');
+  const mirell = planetById(system, 'mirell');
 
-  if (name === 'cover') {
-    // Deep space vista: gas giant Ostrum with rings filling the right of frame.
-    markSurveyed(state, 'theros');
-    markSurveyed(state, 'mirell');
-    markSurveyed(state, 'vey');
-    markSurveyed(state, 'karst');
-    ship.x = 2390; ship.y = -1670; ship.vx = 26; ship.vy = 8; ship.angle = -0.30;
-    ship.fuel = 78;
-    state.credits = 512;
-    state.data = 460;
-    state.time = 284;
-    fillLog(state, [
-      ['T+04:12', 'Surveyed THEROS — basalt plains, helium-3 vents +140 data'],
-      ['T+06:48', 'Surveyed MIRELL — kelp reefs, biomass +110 data'],
-      ['T+08:03', 'Salvage +35 cr — drifting shard recovered'],
-      ['T+10:37', 'Surveyed VEY — cryo vents under the glaciers +90 data'],
-      ['T+12:51', 'Surveyed KARST — buried ruins, relic alloy +180 data', true],
+  if (name === 'scan') {
+    // Mid-survey of the ocean world: beam on, ring two-thirds full, the HUD
+    // showing real progress, credits and a log that reads like a played game.
+    app.setScreen(SCREEN_PLAY);
+    mirell.survey = 62;
+    ship.reset(mirell.x - 150, mirell.y - 90, 0.5);
+    system.state.credits = 240;
+    system.state.fuel = 68;
+    system.state.time = 312;
+    system.state.missions.find((m) => m.id === 'survey-cinder').done = true;
+    system.state.missions.find((m) => m.id === 'survey-veyla').done = true;
+    system.state.missions.find((m) => m.id === 'dock-harbor').done = true;
+    planetById(system, 'cinder').survey = 100;
+    planetById(system, 'cinder').done = true;
+    planetById(system, 'veyla').survey = 100;
+    planetById(system, 'veyla').done = true;
+    system.state.stations[0].visited = true;
+    system.state.beam = { active: true, kind: 'scan', x: mirell.x, y: mirell.y, progress: 0.62 };
+    system.state.totalSurvey = 37;
+    seedLog(system, [
+      [96, 'Surveyed Cinder — 100%. +25 cr.'],
+      [158, 'Docked at Harbor Light. Tanks full, hull patched.'],
+      [241, 'Surveyed Veyla — 100%. +25 cr.'],
+      [312, 'Scanning Mirell — hold steady, Vela.'],
     ]);
-    state.banner = {
-      text: 'OSTRUM AHEAD — RINGED GIANT',
-      sub: 'Scan range 340 — close in and press E',
-      until: 9999, good: false,
-    };
-    state.prompt = 'FLY TO OSTRUM — PRESS E TO SCAN WHEN IN RANGE';
-  } else if (name === 'survey') {
-    // Mid-scan on the lava world: beam live, ring at 62%.
-    const theros = world.planets.find((p) => p.id === 'theros');
-    markSurveyed(state, 'mirell');
-    markSurveyed(state, 'vey');
-    ship.x = theros.x - 330; ship.y = theros.y + 40;
-    ship.vx = 0; ship.vy = 0; ship.angle = -0.12;
-    ship.fuel = 64;
-    state.credits = 268;
-    state.data = 250;
-    state.time = 173;
-    state.scanTarget = theros;
-    state.scanProgress = 0.62;
-    fillLog(state, [
-      ['T+04:12', 'Surveyed MIRELL — kelp reefs, biomass +110 data'],
-      ['T+06:48', 'Surveyed VEY — cryo vents under the glaciers +90 data'],
-      ['T+08:03', 'Salvage +25 cr — drifting shard recovered'],
-      ['T+10:37', 'Approach THEROS — helium-3 vents detected', true],
-      ['T+12:51', 'Scanning THEROS — hold position, 62%…', true],
+    system.state.time = 312;
+    app.snapCamera();
+    return { screen: SCREEN_PLAY };
+  }
+
+  if (name === 'map') {
+    // The full system map: every orbit, world, station, wreck and the anomaly
+    // labelled, the skiff's trail home from Halcyon.
+    app.setScreen(SCREEN_PLAY);
+    app.setMapMode(true);
+    ship.reset(halcyon.x + 200, halcyon.y + 120, -0.9);
+    system.state.credits = 385;
+    system.state.fuel = 81;
+    system.state.time = 540;
+    system.state.missions.find((m) => m.id === 'survey-cinder').done = true;
+    system.state.missions.find((m) => m.id === 'survey-veyla').done = true;
+    system.state.missions.find((m) => m.id === 'survey-mirell').done = true;
+    planetById(system, 'cinder').survey = 100;
+    planetById(system, 'cinder').done = true;
+    planetById(system, 'veyla').survey = 100;
+    planetById(system, 'veyla').done = true;
+    planetById(system, 'mirell').survey = 100;
+    planetById(system, 'mirell').done = true;
+    system.state.totalSurvey = 43;
+    seedLog(system, [
+      [120, 'Surveyed Cinder — 100%. +25 cr.'],
+      [260, 'Surveyed Veyla — 100%. +25 cr.'],
+      [480, 'Surveyed Mirell — 100%. +25 cr.'],
+      [540, 'Opening the system map. Rook next.'],
     ]);
-    state.prompt = 'SCANNING THEROS — HOLD POSITION';
-  } else if (name === 'map') {
-    // Full system map open over the scene, most of the Reach charted.
-    for (const id of ['theros', 'mirell', 'karst', 'vey', 'ostrum', 'pell']) {
-      markSurveyed(state, id);
+    system.state.time = 540;
+    app.snapCamera();
+    return { screen: SCREEN_PLAY };
+  }
+
+  if (name === 'belt') {
+    // Deep in the belt: the skiff charting the Hollow Signal among the rocks,
+    // the ringed giant looming behind, hull freshly scarred.
+    app.setScreen(SCREEN_PLAY);
+    const a = system.state.anomaly;
+    ship.reset(a.x - 130, a.y + 70, 0.35);
+    system.state.credits = 410;
+    system.state.fuel = 54;
+    system.state.hull = 71;
+    system.state.time = 812;
+    for (const id of ['survey-cinder', 'survey-veyla', 'survey-mirell', 'survey-halcyon', 'survey-rook']) {
+      system.state.missions.find((m) => m.id === id).done = true;
     }
-    state.missionProgress['scan-belt'] = 1;
-    state.missionProgress['dock-relay'] = 1;
-    ship.x = 300; ship.y = -250; ship.vx = 0; ship.vy = 0; ship.angle = -0.6;
-    ship.fuel = 82;
-    state.credits = 731;
-    state.data = 1000; // 880 from six worlds + 120 for charting the Belt
-    state.time = 402;
-    fillLog(state, [
-      ['T+04:12', 'Surveyed OSTRUM — storm bands, hydrogen +160 data'],
-      ['T+06:48', 'Surveyed PELL — spore seas, samples +200 data'],
-      ['T+08:03', 'Charted SHATTERED BELT — anomaly wreck logged'],
-      ['T+10:37', 'Docked RELAY K-7 — tanks refuelled'],
-      ['T+12:51', 'One world left: HALD, far south. Plot a course.', true],
+    for (const p of system.state.planets) {
+      if (['cinder', 'veyla', 'mirell', 'halcyon', 'rook'].includes(p.def.id)) {
+        p.survey = 100;
+        p.done = true;
+      }
+    }
+    system.state.missions.find((m) => m.id === 'dock-harbor').done = true;
+    system.state.missions.find((m) => m.id === 'salvage-two').done = true;
+    system.state.salvagedCount = 2;
+    system.state.wrecks[0].salvaged = true;
+    system.state.wrecks[1].salvaged = true;
+    system.state.beam = { active: true, kind: 'anomaly', x: a.x, y: a.y, progress: 0.62 };
+    system.state.totalSurvey = 71;
+    seedLog(system, [
+      [402, 'Salvaged The Long Silence. +60 cr.'],
+      [611, 'Hull strike in the belt. -9 hull.'],
+      [745, 'Surveyed Rook — 100%. +25 cr.'],
+      [812, 'Charting the Hollow Signal… hold steady.'],
     ]);
-    state.showMap = true;
-  } else if (name === 'belt') {
-    // In the asteroid belt: shards everywhere, anomaly pulsing, log full.
-    markSurveyed(state, 'theros');
-    markSurveyed(state, 'mirell');
-    markSurveyed(state, 'karst');
-    markSurveyed(state, 'vey');
-    state.missionProgress['scan-belt'] = 1;
-    state.missionProgress['dock-relay'] = 1;
-    ship.x = -1020; ship.y = 260; ship.vx = 40; ship.vy = -12; ship.angle = 0.15;
-    ship.fuel = 47;
-    ship.boosting = false;
-    state.credits = 610;
-    state.data = 640; // 520 from four worlds + 120 for charting the Belt
-    state.time = 356;
-    fillLog(state, [
-      ['T+04:12', 'Salvage +35 cr — drifting shard recovered'],
-      ['T+06:48', 'Salvage +30 cr — drifting shard recovered'],
-      ['T+08:03', 'Anomaly detected — wreck signature in the Belt', true],
-      ['T+10:37', 'Salvage +40 cr — drifting shard recovered'],
-      ['T+12:51', 'Charted SHATTERED BELT — anomaly wreck logged', true],
-    ]);
-    state.banner = {
-      text: 'SHATTERED BELT CHARTED',
-      sub: 'Anomaly wreck logged · +120 survey data',
-      until: 9999, good: true,
-    };
-    state.prompt = 'SALVAGE NEARBY — FLY THROUGH THE SHARDS TO COLLECT';
+    system.state.time = 812;
+    app.snapCamera();
+    return { screen: SCREEN_PLAY };
   }
 
-  deriveProgress(state);
+  // Cover: the title screen over the garden world, the ringed giant and the
+  // star all in frame, the skiff drifting home low-right of the panel.
+  app.setScreen(SCREEN_TITLE);
+  app.setMapMode(false);
+  ship.reset(halcyon.x - 80, halcyon.y + 40, -0.5);
+  app.snapCamera();
+  return { screen: SCREEN_TITLE };
 }

@@ -1,335 +1,275 @@
-// Vela Drift — the game loop. State, scanning, salvage, docking, missions and
-// the discovery log live here; rendering lives in render.js, the HUD in hud.js.
+// Boot and the one loop: input is read every frame, the world advances in
+// fixed 1/60 s steps (several in a slow frame, none in a fast one), and the
+// renderer paints what is there. The game moves between four screens: title,
+// play, paused and survey complete, with the system map as an overlay.
+//
+// ?seed=N fixes the star system. ?shot=cover|scan|map|belt (with &seed=N)
+// stages that scene instead of running the loop, paints it twice and sets
+// window.__shotReady for a screenshot.
+import { BEST_KEY, STEP, VIEW } from './config.js';
+import { createRng } from './random.js';
+import { createSystem, EV_ANOMALY, EV_COMPLETE, EV_DOCK, EV_HIT, EV_MISSION, EV_RESCUE, EV_SALVAGE, EV_SCAN_DONE, EV_WRECKED } from './system.js';
+import { createShip } from './ship.js';
+import { ACTION_CONFIRM, ACTION_MAP, ACTION_PAUSE, createInput } from './input.js';
+import { createAudio } from './audio.js';
+import { createRenderer, SCREEN_COMPLETE, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+import { createHud } from './hud.js';
+import { stageShot } from './shots.js';
 
-import { VIEW_W, VIEW_H, MISSIONS, SHIP_TUNING } from './config.js';
-import { buildWorld } from './world.js';
-import { makeShip, updateShip, shipSpeed } from './ship.js';
-import { makeInput } from './input.js';
-import { makeCamera, updateCamera, renderSpace, drawScanBeam, worldToScreen } from './render.js';
-import { drawHud } from './hud.js';
-import { applyShot } from './shots.js';
-import { ensureAudio, playScan, playPickup, playSurveyDone, playDock, playWarn } from './audio.js';
+/** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped, not replayed. */
+const MAX_FRAME = 0.25;
+/** Map zoom: the whole 7,000-unit system inside the 720-tall view. */
+const MAP_ZOOM = 0.095;
+
+const params = new URLSearchParams(window.location.search);
+const shot = params.get('shot');
+const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
+const seed = Number.isInteger(seedParam) ? seedParam : 7;
 
 const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d');
-const statusEl = document.getElementById('status');
+const status = document.getElementById('status');
+const rng = createRng(seed);
+const system = createSystem(rng);
+const ship = createShip();
+const renderer = createRenderer(canvas, createRng(seed ^ 0x51ab));
+const hud = createHud();
+const audio = createAudio();
 
-const params = new URLSearchParams(location.search);
-const seed = Number(params.get('seed') || 7);
-const shotName = params.get('shot');
+let screen = SCREEN_TITLE;
+let mapMode = false;
+let best = readBest();
+const cam = { x: 0, y: 0, zoom: 1 };
 
-const state = {
-  world: buildWorld(seed),
-  ship: makeShip(),
-  cam: makeCamera(),
-  input: makeInput(canvas),
-  missionDefs: MISSIONS,
-  missionProgress: Object.fromEntries(MISSIONS.map((m) => [m.id, 0])),
-  missionsDone: 0,
-  credits: 0,
-  data: 0,
-  scannedCount: 0,
-  time: 0,
-  log: [],
-  banner: null,
-  prompt: 'FLY TO A WORLD — PRESS E TO SCAN WHEN IN RANGE',
-  scanTarget: null,
-  scanProgress: 0,
-  showMap: false,
-  won: false,
-  adrift: false,
-  frozen: false,
-  scanRange: SHIP_TUNING.scanRange,
-  warnedLowFuel: false,
-};
-
-let lastNow = performance.now();
-let statusTick = 0;
-let framesDrawn = 0;
-
-function clockStamp() {
-  const m = Math.floor(state.time / 60);
-  const s = Math.floor(state.time % 60);
-  return `T+${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
-function addLog(msg, hot = false) {
-  state.log.push({ t: clockStamp(), msg, hot });
-  if (state.log.length > 40) state.log.shift();
-}
-
-function setBanner(text, sub, good, secs = 3.2) {
-  state.banner = { text, sub, good, until: state.time + secs };
-}
-
-function refreshMissions() {
-  let done = 0;
-  for (const m of MISSIONS) {
-    if (state.missionProgress[m.id] >= m.target) done++;
-  }
-  if (done > state.missionsDone) {
-    state.missionsDone = done;
-    if (done === MISSIONS.length && !state.won) {
-      state.won = true;
-      setBanner('SURVEY COMPLETE', 'All 12 missions done — the Reach is charted', true, 6);
-      playSurveyDone();
-    }
-  } else {
-    state.missionsDone = done;
+function readBest() {
+  try {
+    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
+  } catch {
+    return 0;
   }
 }
 
-function nearestScannable() {
-  let best = null;
-  let bestD = Infinity;
-  for (const p of state.world.planets) {
-    if (p.scanned) continue;
-    const d = Math.hypot(state.ship.x - p.x, state.ship.y - p.y) - p.r;
-    if (d < bestD) { bestD = d; best = p; }
-  }
-  return { planet: best, dist: bestD };
-}
-
-function runScan(dt) {
-  const { planet, dist } = nearestScannable();
-  const want = state.input.scanKey || state.input.clickedScan;
-  if (!planet || dist > state.scanRange || !want || state.won || state.adrift) {
-    state.scanTarget = null;
-    state.scanProgress = 0;
-    return;
-  }
-  if (state.scanTarget !== planet) {
-    state.scanTarget = planet;
-    state.scanProgress = 0;
-    playScan();
-  }
-  state.scanProgress += dt / SHIP_TUNING.scanTime;
-  if (state.scanProgress < 1) return;
-  planet.scanned = true;
-  state.scannedCount++;
-  state.data += planet.yield;
-  state.missionProgress[`scan-${planet.id}`] = 1;
-  state.missionProgress['data-500'] = Math.min(500, state.data);
-  addLog(`Surveyed ${planet.name} — ${planet.blurb} +${planet.yield} data`, true);
-  setBanner(`${planet.name} SURVEYED`, `${planet.blurb} · +${planet.yield} survey data`, true);
-  playSurveyDone();
-  state.scanTarget = null;
-  state.scanProgress = 0;
-  refreshMissions();
-}
-
-function collectSalvage() {
-  for (const n of state.world.nodes) {
-    if (n.taken) continue;
-    const d = Math.hypot(state.ship.x - n.x, state.ship.y - n.y);
-    if (d < SHIP_TUNING.pickupRange) {
-      n.taken = true;
-      state.credits += n.value;
-      state.missionProgress['salvage-300'] = Math.min(300, state.credits);
-      state.missionProgress['salvage-800'] = Math.min(800, state.credits);
-      addLog(`Salvage +${n.value} cr — drifting shard recovered`);
-      playPickup();
-      refreshMissions();
-    }
-    n.x += n.vx * 0.016;
-    n.y += n.vy * 0.016;
+function saveBest(value) {
+  try {
+    window.localStorage.setItem(BEST_KEY, String(value));
+  } catch {
+    // Storage can be off (private windows): the best survey then lasts this visit only.
   }
 }
 
-function refuelAtRelay(dt) {
-  const relay = state.world.sites.find((s) => s.id === 'relay');
-  const d = Math.hypot(state.ship.x - relay.x, state.ship.y - relay.y);
-  if (d >= SHIP_TUNING.dockRange) return false;
-  if (state.ship.fuel < SHIP_TUNING.fuelMax) {
-    state.ship.fuel = Math.min(SHIP_TUNING.fuelMax, state.ship.fuel + 26 * dt);
-    state.prompt = 'DOCKED AT RELAY K-7 — REFUELLING…';
-    if (state.missionProgress['dock-relay'] === 0) {
-      state.missionProgress['dock-relay'] = 1;
-      addLog('Docked RELAY K-7 — tanks refuelled', true);
-      playDock();
-      refreshMissions();
-    }
-  } else {
-    state.prompt = 'DOCKED AT RELAY K-7 — TANKS FULL';
-  }
-  return true;
+// Screen readers (and anyone watching the page's text) hear the screen changes and each discovery.
+function announce(message) {
+  status.textContent = message;
 }
 
-function chartBelt() {
-  const belt = state.world.sites.find((s) => s.id === 'belt');
-  const d = Math.hypot(state.ship.x - belt.x, state.ship.y - belt.y);
-  if (d >= belt.r || state.missionProgress['scan-belt'] !== 0) return;
-  state.missionProgress['scan-belt'] = 1;
-  state.data += 120;
-  state.missionProgress['data-500'] = Math.min(500, state.data);
-  addLog('Charted SHATTERED BELT — anomaly wreck logged', true);
-  setBanner('SHATTERED BELT CHARTED', 'Anomaly wreck logged · +120 survey data', true);
-  playSurveyDone();
-  refreshMissions();
+function focusPoint() {
+  if (screen === SCREEN_TITLE) {
+    const halcyon = system.state.planets.find((p) => p.def.id === 'halcyon');
+    // Halcyon sits low-right of the lifted title panel, never behind it.
+    return { x: halcyon ? halcyon.x - 370 : 0, y: halcyon ? halcyon.y - 220 : 0 };
+  }
+  if (mapMode) return { x: 0, y: 0 };
+  return { x: ship.ship.x, y: ship.ship.y };
 }
 
-function refreshPrompt() {
-  if (state.won || state.adrift || state.showMap) return;
-  if (state.scanTarget) {
-    state.prompt = `SCANNING ${state.scanTarget.name} — HOLD POSITION`;
-    return;
-  }
-  const { planet, dist } = nearestScannable();
-  if (planet && dist <= state.scanRange) {
-    state.prompt = `PRESS E TO SCAN ${planet.name} — ${planet.blurb.toUpperCase()}`;
-  } else if (planet) {
-    state.prompt = `FLY TO ${planet.name} — ${Math.round(dist)}u AWAY · FUEL ${Math.round(state.ship.fuel)}%`;
-  } else {
-    state.prompt = 'ALL WORLDS SURVEYED — COLLECT SALVAGE OR DOCK AT RELAY K-7';
-  }
+function snapCamera() {
+  const focus = focusPoint();
+  cam.x = focus.x;
+  cam.y = focus.y;
+  cam.zoom = mapMode ? MAP_ZOOM : 1;
 }
 
-function handleClick() {
-  const input = state.input;
-  if (!input.clicked) return;
-  const rect = canvas.getBoundingClientRect();
-  const sx = (input.clicked.x - rect.left) * (VIEW_W / rect.width);
-  const sy = (input.clicked.y - rect.top) * (VIEW_H / rect.height);
-  for (const p of state.world.planets) {
-    const sp = worldToScreen(state.cam, p.x, p.y);
-    if (Math.hypot(sx - sp.x, sy - sp.y) < Math.max(30, p.r * state.cam.zoom)) {
-      input.clickedScan = true;
-      break;
-    }
-  }
-  input.clicked = null;
+function setScreen(next) {
+  screen = next;
 }
 
-function keepOutOfPlanets() {
-  // Planets are solid: slide along the surface instead of flying through one.
-  // (Skipped in frozen screenshot setups so the composition never moves.)
-  if (state.frozen) return;
-  for (const p of state.world.planets) {
-    const dx = state.ship.x - p.x;
-    const dy = state.ship.y - p.y;
-    const d = Math.hypot(dx, dy);
-    const min = p.r + 24;
-    if (d < min && d > 0.01) {
-      const nx = dx / d, ny = dy / d;
-      state.ship.x = p.x + nx * min;
-      state.ship.y = p.y + ny * min;
-      const radial = state.ship.vx * nx + state.ship.vy * ny;
-      if (radial < 0) {
-        state.ship.vx -= radial * nx;
-        state.ship.vy -= radial * ny;
+function setMapMode(next) {
+  mapMode = next;
+  snapCamera();
+}
+
+function startGame() {
+  system.reset();
+  const harbor = system.state.stations[0];
+  ship.reset(harbor.x + 130, harbor.y + 70, -0.5);
+  mapMode = false;
+  screen = SCREEN_PLAY;
+  snapCamera();
+  audio.unlock();
+  audio.click();
+  announce('Playing. Survey the seven worlds of the Kestrel Reach.');
+}
+
+function endGame() {
+  screen = SCREEN_COMPLETE;
+  const survey = Math.floor(system.state.totalSurvey);
+  if (survey > best) {
+    best = survey;
+    saveBest(best);
+  }
+  audio.chime();
+  announce(`Survey complete. ${system.state.credits} credits, ${survey} percent of the Reach surveyed.`);
+}
+
+function reactToEvents(events) {
+  if (events & EV_SCAN_DONE) {
+    audio.chime();
+    announce(`World surveyed. ${system.missionsDone()} of 12 missions done.`);
+  }
+  if (events & EV_SALVAGE) {
+    audio.thud();
+    announce('Wreck salvaged.');
+  }
+  if (events & EV_ANOMALY) {
+    audio.chime();
+    announce('The Hollow Signal is charted.');
+  }
+  if (events & EV_DOCK) {
+    audio.thud();
+    announce('Docked. Tanks full, hull patched.');
+  }
+  if (events & EV_HIT) audio.thud();
+  if (events & EV_RESCUE) {
+    audio.thud();
+    announce('Rescue tug towed the skiff to the nearest station.');
+  }
+  if (events & EV_WRECKED) {
+    audio.thud();
+    announce('Hull lost. Rebuilt at the nearest station.');
+  }
+  if (events & EV_MISSION) {
+    announce(`Mission done. ${system.missionsDone()} of 12.`);
+  }
+  if (events & EV_COMPLETE) endGame();
+}
+
+function runShot(name) {
+  const app = { system, ship, setScreen, setMapMode, snapCamera };
+  const staged = stageShot(name, app);
+  snapCamera();
+  const ctx = canvas.getContext('2d');
+  let painted = 0;
+  function paint() {
+    renderer.draw(system.state, ship.ship, staged.screen, cam, cam.zoom, 2.4, best, mapMode);
+    hud.draw(ctx, system.state, ship.ship, staged.screen, mapMode);
+    painted += 1;
+    if (painted < 2) requestAnimationFrame(paint);
+    else window.__shotReady = true;
+  }
+  requestAnimationFrame(paint);
+  // A belt-and-braces flag: the shot is staged and painted synchronously above
+  // in spirit, so a slow frame never leaves the screenshot hanging.
+  setTimeout(() => {
+    window.__shotReady = true;
+  }, 1500);
+}
+
+function runGame() {
+  const input = createInput(canvas);
+  let accumulator = 0;
+  let last = performance.now();
+
+  function handleActions() {
+    const actions = input.takeActions();
+    if (actions & ACTION_CONFIRM) {
+      audio.unlock();
+      if (screen === SCREEN_TITLE || screen === SCREEN_COMPLETE) startGame();
+      else if (screen === SCREEN_PAUSED) {
+        screen = SCREEN_PLAY;
+        announce('Playing.');
       }
     }
-  }
-}
-
-function update(dt) {
-  state.time += dt;
-  const input = state.input;
-
-  if (input.mapKey) {
-    state.showMap = !state.showMap;
-    input.mapKey = false;
-  }
-  if (input.restartKey) {
-    input.restartKey = false;
-    restart();
-    return;
-  }
-  if (state.won || state.adrift) {
-    updateCamera(state.cam, state.ship, dt);
-    return;
+    if (actions & ACTION_PAUSE) {
+      if (screen === SCREEN_PLAY) {
+        screen = SCREEN_PAUSED;
+        audio.setThrust(false);
+        announce('Paused.');
+      } else if (screen === SCREEN_PAUSED) {
+        screen = SCREEN_PLAY;
+        announce('Playing.');
+      }
+    }
+    if (actions & ACTION_MAP && screen === SCREEN_PLAY) {
+      mapMode = !mapMode;
+      snapCamera();
+      audio.click();
+      announce(mapMode ? 'System map.' : 'Back to the skiff.');
+    }
   }
 
-  handleClick();
-
-  if (!state.frozen) updateShip(state.ship, input, dt);
-  input.clickedScan = false;
-  keepOutOfPlanets();
-
-  if (!state.frozen) {
-    runScan(dt);
-    collectSalvage();
-    const docked = refuelAtRelay(dt);
-    if (!docked) refreshPrompt();
-    chartBelt();
+  function step() {
+    if (screen === SCREEN_TITLE) {
+      system.update(STEP, ship.ship, false, 0);
+      return;
+    }
+    if (screen !== SCREEN_PLAY) return;
+    ship.step(STEP, input.steer(), input.thrust(), input.brake(), system.state.fuel);
+    const events = system.update(STEP, ship.ship, input.interactHeld(), ship.speed());
+    audio.setThrust(ship.ship.thrusting);
+    if (system.state.beam.active && system.state.beam.kind === 'scan') audio.scanPing(system.state.time);
+    reactToEvents(events);
   }
 
-  // Fuel is the clock that matters: dry tanks mean a rescue, not a crash.
-  if (state.ship.fuel <= 0 && shipSpeed(state.ship) < 12 && !state.adrift) {
-    state.adrift = true;
-    addLog('Fuel exhausted — rescue beacon sent to Relay K-7');
-    playWarn();
+  function frame(now) {
+    requestAnimationFrame(frame);
+    accumulator += Math.min((now - last) / 1000, MAX_FRAME);
+    last = now;
+    handleActions();
+    if (screen === SCREEN_TITLE || screen === SCREEN_PLAY) {
+      while (accumulator >= STEP && (screen === SCREEN_TITLE || screen === SCREEN_PLAY)) {
+        step();
+        accumulator -= STEP;
+      }
+    } else {
+      accumulator = 0;
+    }
+    // The camera eases after the skiff; the map snaps to the star.
+    const focus = focusPoint();
+    const targetZoom = mapMode ? MAP_ZOOM : 1;
+    cam.x += (focus.x - cam.x) * 0.08;
+    cam.y += (focus.y - cam.y) * 0.08;
+    cam.zoom += (targetZoom - cam.zoom) * 0.1;
+    const ctx = canvas.getContext('2d');
+    renderer.draw(system.state, ship.ship, screen, cam, cam.zoom, now / 1000, best, mapMode);
+    hud.draw(ctx, system.state, ship.ship, screen, mapMode);
   }
-  if (state.ship.fuel < 20 && !state.warnedLowFuel) {
-    state.warnedLowFuel = true;
-    setBanner('LOW FUEL', 'Dock at RELAY K-7 to refuel', false);
-    playWarn();
-  }
-  if (state.ship.fuel > 30) state.warnedLowFuel = false;
 
-  updateCamera(state.cam, state.ship, dt);
-}
+  // Leaving the tab pauses a running game rather than letting the skiff drift unseen.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && screen === SCREEN_PLAY) {
+      screen = SCREEN_PAUSED;
+      audio.setThrust(false);
+      announce('Paused.');
+    }
+  });
 
-function restart() {
-  const fresh = buildWorld(seed);
-  state.world = fresh;
-  state.ship = makeShip();
-  state.cam.x = state.ship.x;
-  state.cam.y = state.ship.y;
-  state.missionProgress = Object.fromEntries(MISSIONS.map((m) => [m.id, 0]));
-  state.missionsDone = 0;
-  state.credits = 0;
-  state.data = 0;
-  state.scannedCount = 0;
-  state.time = 0;
-  state.log = [];
-  state.banner = null;
-  state.prompt = 'FLY TO A WORLD — PRESS E TO SCAN WHEN IN RANGE';
-  state.scanTarget = null;
-  state.scanProgress = 0;
-  state.showMap = false;
-  state.won = false;
-  state.adrift = false;
-  state.frozen = false;
-  state.warnedLowFuel = false;
-  if (shotName) applyShot(state, shotName);
-  addLog('SSV Halcyon launched from Relay K-7 — survey the Reach');
-}
-
-function frame(now) {
-  const dt = Math.min(0.05, (now - lastNow) / 1000);
-  lastNow = now;
-  update(dt);
-  renderSpace(ctx, state.world, state.cam, state.ship, state.time);
-  if (state.scanTarget) {
-    drawScanBeam(ctx, state.cam, state.ship, state.scanTarget, state.scanProgress);
-  }
-  drawHud(ctx, state, state.cam, state.time);
-  framesDrawn++;
-  // A read-only ready flag for automated screenshots; the game never reads it.
-  if (framesDrawn === 3) window.__shotReady = true;
-  statusTick++;
-  if (statusTick % 30 === 0) {
-    statusEl.textContent =
-      `ready worlds=${state.scannedCount}/7 credits=${state.credits} data=${state.data} ` +
-      `missions=${state.missionsDone}/12 fuel=${Math.round(state.ship.fuel)} t=${state.time.toFixed(1)}`;
-  }
+  // The skiff starts parked beside Harbor Light, ready to launch.
+  const harbor = system.state.stations[0];
+  ship.reset(harbor.x + 130, harbor.y + 70, -0.5);
+  snapCamera();
+  announce('Vela Drift. Press Space or click to launch.');
   requestAnimationFrame(frame);
 }
 
-function fitCanvas() {
-  const scale = Math.min(window.innerWidth / VIEW_W, window.innerHeight / VIEW_H);
-  canvas.style.width = `${Math.floor(VIEW_W * scale)}px`;
-  canvas.style.height = `${Math.floor(VIEW_H * scale)}px`;
-}
+// A read-only handle for headless playtests: screen, resources and position.
+window.__vela = () => ({
+  screen,
+  fuel: Math.round(system.state.fuel),
+  hull: Math.round(system.state.hull),
+  credits: system.state.credits,
+  survey: Math.floor(system.state.totalSurvey),
+  missions: system.missionsDone(),
+  x: Math.round(ship.ship.x),
+  y: Math.round(ship.ship.y),
+  speed: Math.round(ship.speed()),
+});
 
-window.addEventListener('resize', fitCanvas);
-canvas.addEventListener('pointerdown', ensureAudio);
-window.addEventListener('keydown', ensureAudio);
+// Any uncaught error is written into the page title and a hidden node, so a
+// headless playtest can see it without a console attached.
+window.addEventListener('error', (event) => {
+  document.title = `ERR: ${event.message}`;
+  const el = document.getElementById('errlog');
+  if (el) el.textContent = String(event.message);
+});
 
-fitCanvas();
-addLog('SSV Halcyon launched from Relay K-7 — survey the Reach');
-if (shotName) applyShot(state, shotName);
-// A read-only handle for automated play-testing; the game never reads it.
-window.__vela = state;
-requestAnimationFrame(frame);
+if (shot) runShot(shot);
+else runGame();

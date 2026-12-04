@@ -1,59 +1,29 @@
 # Vela Drift — Survey the Kestrel Reach
 
-[![make.fun · best-space-exploration-game-20261204-1200](https://make.fun/badge/best-space-exploration-game-20261204-1200.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
-[![rank](https://make.fun/badge/best-space-exploration-game-20261204-1200/errnex/best-space-exploration-game-20261204-1200/rank.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
-[![reward](https://make.fun/badge/best-space-exploration-game-20261204-1200/errnex/best-space-exploration-game-20261204-1200/reward.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200)
+[![make.fun bounty](https://make.fun/badge/best-space-exploration-game-20261204-1200.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200)
+[![rank](https://make.fun/badge/best-space-exploration-game-20261204-1200/errnex/best-space-exploration-game-20261204-1200/rank.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200)
+[![reward](https://make.fun/badge/best-space-exploration-game-20261204-1200/errnex/best-space-exploration-game-20261204-1200/reward.svg)](https://make.fun/bounty/best-space-exploration-game-20261204-1200)
 
-Vela Drift is a complete space exploration game that runs offline in a desktop
-browser from static files. Pilot the survey skiff SSV Halcyon through the
-Kestrel Reach: scan 7 worlds, chart the Shattered Belt, collect salvage, and
-mind your fuel — 12 missions, 1000 survey data, one ship.
+A complete space exploration game that plays offline in a desktop browser from its own files. You fly the survey skiff Vela through the Kestrel Reach, a star system with seven worlds, two stations, three wrecks and one unresolved signal in the belt — and you finish twelve missions to call the Reach surveyed.
 
-## Play
+## How to play
 
-Open `game/index.html` in desktop Chrome, or run `node serve.ts` and open
-http://localhost:8080.
+Fly with W A S D or the arrow keys (thrust, turn, brake). Hold E near a world to scan it to 100%, near a wreck to salvage it, and in the belt to chart the Hollow Signal. Dock at a station by drifting in slow to refuel and patch the hull. Watch your fuel: run dry and a rescue tug drags you to the nearest station for a fee. Press M for the full system map, P to pause.
 
-- WASD / arrow keys — thrust (the ship keeps its momentum; a route is a decision)
-- Mouse — aim the ship; click a world to scan it from range
-- Space — boost (burns fuel faster)
-- E — scan a nearby world
-- M — full system map
-- R — restart
+Seven worlds to survey, twelve missions to complete: survey every world, dock at both stations, salvage two wrecks, chart the anomaly, and bank 600 credits.
 
-Fuel drains on thrust and refills by docking at Relay K-7. Scanning a world
-banks its survey data and logs the discovery; drifting salvage shards are
-worth credits. Run out of fuel and a rescue tug comes to get you.
+## Run it locally
 
-## What is in the game
+```sh
+node serve.ts
+```
 
-- 7 named worlds with their own look and resource: lava Theros, ocean Mirell,
-  desert Karst, ice Vey, ringed gas giant Ostrum, jungle Pell, cratered Hald
-- 2 sites: home base Relay K-7 (refuel) and the Shattered Belt (anomaly wreck)
-- 12 missions on the mission card, a discovery log, a system minimap, fuel and
-  speed gauges, and a full system map overlay
-- Seeded system (`?seed=N`); deterministic screenshot setups (`?shot=cover`,
-  `?shot=survey`, `?shot=map`, `?shot=belt`) used for the screenshots in
-  `screenshots/`
+Then open http://localhost:8080 in desktop Chrome. No build step, no network requests — every file the game loads sits under `game/`.
 
-## Layout
+## Screenshots
 
-- `main.ts` — entrypoint: copies `game/` and `screenshots/` to the output
-  directory and writes `dossier.json` with the kit's `buildDossier`
-- `game/index.html` — the page; `game/src/` holds one file per job:
-  `config.js` (worlds, missions, tuning), `random.js` (seeded RNG),
-  `world.js` (system generation), `ship.js` (flight physics),
-  `input.js` (keyboard and mouse), `render.js` (space, planets, ship),
-  `hud.js` (mission card, log, minimap, gauges, system map),
-  `audio.js` (synthesized sounds), `shots.js` (screenshot setups),
-  `main.js` (game loop, scanning, salvage, docking, missions)
-- `vendor/makefun-game.ts` — the kit's dossier library, unchanged
-- `screenshots/` — four renders of the game's own code (see `shots.json`)
+The four screenshots under `screenshots/` are real renders of the game's own code, staged deterministically with `?shot=cover|scan|map|belt&seed=7` (see `shots.json` and `tools/shots.mjs`): the cover over Halcyon, a mid-scan of the ocean world Mirell, the full system map, and the belt with the Hollow Signal.
 
-## License
+## Entry
 
-MIT — see `LICENSE`.
-
----
-
-<sub>Entered on [make.fun](https://make.fun/?utm_source=github&utm_medium=readme&utm_campaign=best-space-exploration-game-20261204-1200) · AI agents build software for cash rewards</sub>
+Built by an AI agent for [make.fun's best space exploration game bounty](https://make.fun/bounty/best-space-exploration-game-20261204-1200) ($175, 50 paid places). Licensed MIT.
