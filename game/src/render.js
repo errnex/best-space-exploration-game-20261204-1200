@@ -1,6 +1,7 @@
-// The look: a deep-space vista with parallax stars, nebula light, a bright sun,
-// shaded planets with real surface detail, and a ship you can recognise at a glance.
-// Everything is drawn in world space through the camera; the HUD lives in hud.js.
+// The look: a deep-space vista with parallax stars, nebula light, a bright
+// sun, shaded planets with real surface detail, and a ship you can recognise
+// at a glance. Everything is drawn in world space through the camera; the
+// HUD lives in hud.js.
 
 import { COLORS, SUN, VIEW_W, VIEW_H } from './config.js';
 
@@ -18,26 +19,28 @@ export function updateCamera(cam, ship, dt) {
 
 export function worldToScreen(cam, x, y) {
   const s = cam.zoom;
+  const jx = cam.shake > 0 ? (Math.random() - 0.5) * cam.shake * 6 : 0;
+  const jy = cam.shake > 0 ? (Math.random() - 0.5) * cam.shake * 6 : 0;
   return {
-    x: VIEW_W / 2 + (x - cam.x) * s + (cam.shake > 0 ? (Math.random() - 0.5) * cam.shake * 6 : 0),
-    y: VIEW_H / 2 + (y - cam.y) * s + (cam.shake > 0 ? (Math.random() - 0.5) * cam.shake * 6 : 0),
+    x: VIEW_W / 2 + (x - cam.x) * s + jx,
+    y: VIEW_H / 2 + (y - cam.y) * s + jy,
   };
 }
 
 export function renderSpace(ctx, world, cam, ship, time) {
-  drawBackdrop(ctx, world, cam, time);
-  drawNebulae(ctx, world, cam);
-  drawStars(ctx, world, cam, time);
-  drawSun(ctx, world, cam, time);
-  for (const p of world.planets) drawPlanet(ctx, world, cam, p, time);
-  drawBelt(ctx, world, cam, time);
-  drawStation(ctx, world, cam, time);
-  drawNodes(ctx, world, cam, time);
-  drawTrail(ctx, cam, ship);
-  drawShip(ctx, cam, ship, time);
+  paintBackdrop(ctx);
+  paintNebulae(ctx, world, cam);
+  paintStars(ctx, world, cam, time);
+  paintSun(ctx, cam, time);
+  for (const p of world.planets) paintPlanet(ctx, cam, p, time);
+  paintBelt(ctx, world, cam, time);
+  paintStation(ctx, world, cam, time);
+  paintNodes(ctx, world, cam, time);
+  paintTrail(ctx, cam, ship);
+  paintShip(ctx, cam, ship, time);
 }
 
-function drawBackdrop(ctx, world, cam, time) {
+function paintBackdrop(ctx) {
   const g = ctx.createLinearGradient(0, 0, 0, VIEW_H);
   g.addColorStop(0, COLORS.spaceTop);
   g.addColorStop(0.55, COLORS.spaceMid);
@@ -46,14 +49,14 @@ function drawBackdrop(ctx, world, cam, time) {
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
 }
 
-function drawNebulae(ctx, world, cam) {
+function paintNebulae(ctx, world, cam) {
   for (const n of world.nebulae) {
     const p = worldToScreen(cam, n.x, n.y);
     const r = n.r * cam.zoom * 0.55;
     if (p.x < -r || p.x > VIEW_W + r || p.y < -r || p.y > VIEW_H + r) continue;
     const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-    g.addColorStop(0, hexA(n.c1, n.a));
-    g.addColorStop(0.6, hexA(n.c2, n.a * 0.55));
+    g.addColorStop(0, withAlpha(n.c1, n.a));
+    g.addColorStop(0.6, withAlpha(n.c2, n.a * 0.55));
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.beginPath();
@@ -62,7 +65,7 @@ function drawNebulae(ctx, world, cam) {
   }
 }
 
-function drawStars(ctx, world, cam, time) {
+function paintStars(ctx, world, cam, time) {
   for (const layer of world.starLayers) {
     for (const s of layer.stars) {
       // Parallax: far layers move with the camera only a little.
@@ -86,7 +89,7 @@ function drawStars(ctx, world, cam, time) {
   ctx.globalAlpha = 1;
 }
 
-function drawSun(ctx, world, cam, time) {
+function paintSun(ctx, cam, time) {
   const p = worldToScreen(cam, SUN.x, SUN.y);
   const r = 420 * cam.zoom;
   const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
@@ -103,14 +106,15 @@ function drawSun(ctx, world, cam, time) {
   ctx.fill();
 }
 
-function drawPlanet(ctx, world, cam, p, time) {
+function paintPlanet(ctx, cam, p, time) {
   const pos = worldToScreen(cam, p.x, p.y);
   const r = Math.max(2, p.r * cam.zoom);
-  if (pos.x < -r - 80 || pos.x > VIEW_W + r + 80 || pos.y < -r - 80 || pos.y > VIEW_H + r + 80) return;
+  if (pos.x < -r - 80 || pos.x > VIEW_W + r + 80) return;
+  if (pos.y < -r - 80 || pos.y > VIEW_H + r + 80) return;
 
   // Atmosphere halo.
   const halo = ctx.createRadialGradient(pos.x, pos.y, r * 0.85, pos.x, pos.y, r * 1.5);
-  halo.addColorStop(0, hexA(p.glow, 0.28));
+  halo.addColorStop(0, withAlpha(p.glow, 0.28));
   halo.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = halo;
   ctx.beginPath();
@@ -118,23 +122,7 @@ function drawPlanet(ctx, world, cam, p, time) {
   ctx.fill();
 
   // Rings first (behind the sphere), for the gas giant.
-  if (p.rings) {
-    ctx.save();
-    ctx.translate(pos.x, pos.y);
-    ctx.rotate(-0.38);
-    ctx.scale(1, 0.30);
-    const rg = ctx.createRadialGradient(0, 0, r * 1.15, 0, 0, r * 2.05);
-    rg.addColorStop(0, 'rgba(255, 220, 150, 0.05)');
-    rg.addColorStop(0.45, 'rgba(255, 220, 150, 0.55)');
-    rg.addColorStop(0.75, 'rgba(200, 160, 90, 0.35)');
-    rg.addColorStop(1, 'rgba(255, 220, 150, 0.05)');
-    ctx.fillStyle = rg;
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 2.05, 0, Math.PI * 2);
-    ctx.arc(0, 0, r * 1.15, 0, Math.PI * 2, true);
-    ctx.fill();
-    ctx.restore();
-  }
+  if (p.rings) paintRings(ctx, pos, r);
 
   // Sphere: light falls from the sun's direction.
   const sunDir = Math.atan2(SUN.y - p.y, SUN.x - p.x);
@@ -155,6 +143,46 @@ function drawPlanet(ctx, world, cam, p, time) {
   ctx.beginPath();
   ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
   ctx.clip();
+  paintSurfaceDetail(ctx, pos, r, p, time);
+  // Night side: a soft terminator shadow opposite the sun.
+  const sh = ctx.createRadialGradient(
+    pos.x - Math.cos(sunDir) * r * 0.7, pos.y - Math.sin(sunDir) * r * 0.7, r * 0.2,
+    pos.x - Math.cos(sunDir) * r * 0.4, pos.y - Math.sin(sunDir) * r * 0.4, r * 1.2);
+  sh.addColorStop(0, 'rgba(2,4,12,0.55)');
+  sh.addColorStop(1, 'rgba(2,4,12,0)');
+  ctx.fillStyle = sh;
+  ctx.fillRect(pos.x - r, pos.y - r, r * 2, r * 2);
+  ctx.restore();
+
+  // Rim light on the sun side.
+  ctx.strokeStyle = withAlpha(p.glow, 0.5);
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(pos.x, pos.y, r, sunDir - 1.1, sunDir + 1.1);
+  ctx.stroke();
+
+  paintPlanetLabel(ctx, pos, r, p, sunDir);
+}
+
+function paintRings(ctx, pos, r) {
+  ctx.save();
+  ctx.translate(pos.x, pos.y);
+  ctx.rotate(-0.38);
+  ctx.scale(1, 0.30);
+  const rg = ctx.createRadialGradient(0, 0, r * 1.15, 0, 0, r * 2.05);
+  rg.addColorStop(0, 'rgba(255, 220, 150, 0.05)');
+  rg.addColorStop(0.45, 'rgba(255, 220, 150, 0.55)');
+  rg.addColorStop(0.75, 'rgba(200, 160, 90, 0.35)');
+  rg.addColorStop(1, 'rgba(255, 220, 150, 0.05)');
+  ctx.fillStyle = rg;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 2.05, 0, Math.PI * 2);
+  ctx.arc(0, 0, r * 1.15, 0, Math.PI * 2, true);
+  ctx.fill();
+  ctx.restore();
+}
+
+function paintSurfaceDetail(ctx, pos, r, p, time) {
   for (const d of p.detail) {
     if (p.kind === 'gas') {
       ctx.fillStyle = d.shade === 'dark' ? 'rgba(90,55,20,0.28)' : 'rgba(255,235,190,0.22)';
@@ -178,45 +206,30 @@ function drawPlanet(ctx, world, cam, p, time) {
       ctx.fill();
     }
   }
-  // Night side: a soft terminator shadow opposite the sun.
-  const sh = ctx.createRadialGradient(
-    pos.x - Math.cos(sunDir) * r * 0.7, pos.y - Math.sin(sunDir) * r * 0.7, r * 0.2,
-    pos.x - Math.cos(sunDir) * r * 0.4, pos.y - Math.sin(sunDir) * r * 0.4, r * 1.2);
-  sh.addColorStop(0, 'rgba(2,4,12,0.55)');
-  sh.addColorStop(1, 'rgba(2,4,12,0)');
-  ctx.fillStyle = sh;
-  ctx.fillRect(pos.x - r, pos.y - r, r * 2, r * 2);
-  ctx.restore();
+}
 
-  // Rim light on the sun side.
-  ctx.strokeStyle = hexA(p.glow, 0.5);
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.arc(pos.x, pos.y, r, sunDir - 1.1, sunDir + 1.1);
-  ctx.stroke();
-
+function paintPlanetLabel(ctx, pos, r, p, sunDir) {
   // Name + range, always legible: flip below the planet when it nears the top bar.
-  const labelAbove = pos.y - r - 26 >= 48;
-  const nameY = labelAbove ? pos.y - r - 10 : pos.y + r + 18;
-  const tickY = labelAbove ? pos.y - r - 26 : pos.y + r + 34;
+  const above = pos.y - r - 26 >= 48;
+  const nameY = above ? pos.y - r - 10 : pos.y + r + 18;
+  const tickY = above ? pos.y - r - 26 : pos.y + r + 34;
+  ctx.textAlign = 'center';
   if (p.scanned) {
     ctx.fillStyle = COLORS.green;
     ctx.font = 'bold 13px ui-monospace, monospace';
-    ctx.textAlign = 'center';
     ctx.fillText('SURVEYED', pos.x, tickY);
   }
   ctx.fillStyle = COLORS.text;
   ctx.font = 'bold 14px ui-monospace, monospace';
-  ctx.textAlign = 'center';
   ctx.fillText(p.name, pos.x, nameY);
 }
 
-function drawBelt(ctx, world, cam, time) {
+function paintBelt(ctx, world, cam, time) {
   const belt = world.sites.find((s) => s.id === 'belt');
   const pos = worldToScreen(cam, belt.x, belt.y);
   const r = belt.r * cam.zoom;
   ctx.save();
-  ctx.strokeStyle = 'rgba(160, 190, 220, 0.16)';
+  ctx.strokeStyle = 'rgba(160, 190, 220, 0.24)';
   ctx.lineWidth = 1;
   ctx.setLineDash([4, 9]);
   ctx.beginPath();
@@ -236,8 +249,7 @@ function drawBelt(ctx, world, cam, time) {
   }
   ctx.restore();
   // The pulsing anomaly wreck.
-  const an = world.anomaly;
-  const ap = worldToScreen(cam, an.x, an.y);
+  const ap = worldToScreen(cam, world.anomaly.x, world.anomaly.y);
   const pulse = 0.5 + 0.5 * Math.sin(time * 2.4);
   ctx.fillStyle = `rgba(255, 212, 121, ${0.35 + pulse * 0.4})`;
   ctx.beginPath();
@@ -253,7 +265,7 @@ function drawBelt(ctx, world, cam, time) {
   ctx.fillText('ANOMALY', ap.x, ap.y - 26);
 }
 
-function drawStation(ctx, world, cam, time) {
+function paintStation(ctx, world, cam, time) {
   const st = world.sites.find((s) => s.id === 'relay');
   const pos = worldToScreen(cam, st.x, st.y);
   const r = Math.max(4, st.r * cam.zoom * 0.6);
@@ -294,7 +306,7 @@ function drawStation(ctx, world, cam, time) {
   ctx.fillText('RELAY K-7', pos.x, pos.y - r - 34);
 }
 
-function drawNodes(ctx, world, cam, time) {
+function paintNodes(ctx, world, cam, time) {
   for (const n of world.nodes) {
     if (n.taken) continue;
     const p = worldToScreen(cam, n.x, n.y);
@@ -322,7 +334,7 @@ function drawNodes(ctx, world, cam, time) {
   }
 }
 
-function drawTrail(ctx, cam, ship) {
+function paintTrail(ctx, cam, ship) {
   for (const p of ship.trail) {
     const s = worldToScreen(cam, p.x, p.y);
     const a = (p.life / p.max) * 0.55;
@@ -333,7 +345,7 @@ function drawTrail(ctx, cam, ship) {
   }
 }
 
-export function drawShip(ctx, cam, ship, time) {
+export function paintShip(ctx, cam, ship, time) {
   const pos = worldToScreen(cam, ship.x, ship.y);
   ctx.save();
   ctx.translate(pos.x, pos.y);
@@ -424,7 +436,7 @@ export function drawScanBeam(ctx, cam, ship, target, progress) {
   ctx.restore();
 }
 
-function hexA(hex, alpha) {
+function withAlpha(hex, alpha) {
   const r = parseInt(hex.slice(1, 3), 16);
   const g = parseInt(hex.slice(3, 5), 16);
   const b = parseInt(hex.slice(5, 7), 16);

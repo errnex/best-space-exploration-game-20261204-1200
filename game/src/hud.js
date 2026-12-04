@@ -1,5 +1,6 @@
-// The HUD: mission card, resource figures, discovery log, minimap, fuel and speed.
-// Drawn on the same canvas so every screenshot carries the whole game at a glance.
+// The HUD: mission card, resource figures, discovery log, minimap, fuel and
+// speed. Drawn on the same canvas so every screenshot carries the whole game
+// at a glance.
 
 import { COLORS, VIEW_W, VIEW_H, MISSIONS } from './config.js';
 import { worldToScreen } from './render.js';
@@ -7,16 +8,16 @@ import { worldToScreen } from './render.js';
 const FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 
 export function drawHud(ctx, state, cam, time) {
-  drawTopBar(ctx, state);
-  drawMissionCard(ctx, state);
-  drawMinimap(ctx, state, cam);
-  drawGauges(ctx, state);
-  drawLog(ctx, state);
-  drawPrompt(ctx, state);
-  drawBanner(ctx, state, time);
-  if (state.showMap) drawSystemMap(ctx, state);
-  if (state.won) drawEndCard(ctx, state, true);
-  if (state.adrift) drawEndCard(ctx, state, false);
+  paintTopBar(ctx, state);
+  paintMissionCard(ctx, state);
+  paintMinimap(ctx, state, cam);
+  paintGauges(ctx, state);
+  paintLog(ctx, state);
+  paintPrompt(ctx, state);
+  paintBanner(ctx, state, time);
+  if (state.showMap) paintSystemMap(ctx, state);
+  if (state.won) paintEndCard(ctx, state, true);
+  if (state.adrift) paintEndCard(ctx, state, false);
 }
 
 function panel(ctx, x, y, w, h) {
@@ -27,7 +28,7 @@ function panel(ctx, x, y, w, h) {
   ctx.strokeRect(x + 0.5, y + 0.5, w, h);
 }
 
-function drawTopBar(ctx, state) {
+function paintTopBar(ctx, state) {
   panel(ctx, 0, 0, VIEW_W, 44);
   ctx.fillStyle = COLORS.accent;
   ctx.font = `bold 17px ${FONT}`;
@@ -37,7 +38,7 @@ function drawTopBar(ctx, state) {
   ctx.font = `12px ${FONT}`;
   ctx.fillText('KESTREL REACH SURVEY', 150, 28);
 
-  const right = (label, value, x) => {
+  const stat = (label, value, x) => {
     ctx.fillStyle = COLORS.textDim;
     ctx.font = `11px ${FONT}`;
     ctx.textAlign = 'right';
@@ -46,17 +47,17 @@ function drawTopBar(ctx, state) {
     ctx.font = `bold 16px ${FONT}`;
     ctx.fillText(value, x - 8, 36);
   };
-  right('SALVAGE', `${state.credits} cr`, 560);
-  right('SURVEY DATA', `${state.data}`, 720);
-  right('WORLDS', `${state.scannedCount}/7`, 860);
-  right('TIME', fmtTime(state.time), 990);
+  stat('SALVAGE', `${state.credits} cr`, 560);
+  stat('SURVEY DATA', `${state.data}`, 720);
+  stat('WORLDS', `${state.scannedCount}/7`, 860);
+  stat('TIME', fmtTime(state.time), 990);
   ctx.fillStyle = state.missionsDone === 12 ? COLORS.green : COLORS.gold;
   ctx.font = `bold 15px ${FONT}`;
   ctx.textAlign = 'right';
   ctx.fillText(`${state.missionsDone}/12 MISSIONS`, VIEW_W - 16, 28);
 }
 
-function drawMissionCard(ctx, state) {
+function paintMissionCard(ctx, state) {
   const x = 16, y = 60, w = 252;
   const h = 34 + MISSIONS.length * 21 + 10;
   panel(ctx, x, y, w, h);
@@ -84,7 +85,7 @@ function drawMissionCard(ctx, state) {
   });
 }
 
-function drawMinimap(ctx, state, cam) {
+function paintMinimap(ctx, state, cam) {
   const x = VIEW_W - 216, y = 60, w = 200, h = 150;
   panel(ctx, x, y, w, h);
   ctx.fillStyle = COLORS.accent;
@@ -122,27 +123,17 @@ function drawMinimap(ctx, state, cam) {
   ctx.fillText('M — FULL MAP', x + 10, y + h - 8);
 }
 
-function drawGauges(ctx, state) {
-  const x = VIEW_W - 216, y = 222, w = 200, h = 92;
-  panel(ctx, x, y, w, h);
-  bar(ctx, x + 12, y + 26, w - 24, 12, state.ship.fuel / 100, '#ffb347', 'FUEL');
-  const speed = Math.hypot(state.ship.vx, state.ship.vy);
-  bar(ctx, x + 12, y + 56, w - 24, 12, Math.min(1, speed / 520), '#7fe3ff', 'SPEED');
-  ctx.fillStyle = COLORS.text;
-  ctx.font = `bold 12px ${FONT}`;
-  ctx.textAlign = 'right';
-  ctx.fillText(`${Math.round(speed)} u/s`, x + w - 12, y + 56 - 4 + 22);
-  ctx.fillStyle = state.ship.fuel < 20 ? COLORS.red : COLORS.textDim;
-  ctx.font = `11px ${FONT}`;
-  ctx.textAlign = 'left';
-  ctx.fillText(state.ship.fuel < 20 ? 'LOW FUEL — DOCK AT RELAY K-7' : 'SSV HALCYON · SURVEY SKIFF', x + 12, y + 84);
-}
-
-function bar(ctx, x, y, w, h, frac, color, label) {
+function gaugeBar(ctx, x, y, w, h, frac, color, label, valueText) {
   ctx.fillStyle = COLORS.textDim;
   ctx.font = `11px ${FONT}`;
   ctx.textAlign = 'left';
   ctx.fillText(label, x, y - 4);
+  if (valueText) {
+    ctx.fillStyle = COLORS.text;
+    ctx.font = `bold 11px ${FONT}`;
+    ctx.textAlign = 'right';
+    ctx.fillText(valueText, x + w, y - 4);
+  }
   ctx.fillStyle = 'rgba(255,255,255,0.12)';
   ctx.fillRect(x, y, w, h);
   ctx.fillStyle = color;
@@ -151,7 +142,21 @@ function bar(ctx, x, y, w, h, frac, color, label) {
   ctx.strokeRect(x + 0.5, y + 0.5, w, h);
 }
 
-function drawLog(ctx, state) {
+function paintGauges(ctx, state) {
+  const x = VIEW_W - 216, y = 222, w = 200, h = 92;
+  panel(ctx, x, y, w, h);
+  gaugeBar(ctx, x + 12, y + 26, w - 24, 12, state.ship.fuel / 100, '#ffb347', 'FUEL',
+    `${Math.round(state.ship.fuel)}%`);
+  const speed = Math.hypot(state.ship.vx, state.ship.vy);
+  gaugeBar(ctx, x + 12, y + 56, w - 24, 12, Math.min(1, speed / 520), '#7fe3ff', 'SPEED',
+    `${Math.round(speed)} u/s`);
+  ctx.fillStyle = state.ship.fuel < 20 ? COLORS.red : COLORS.textDim;
+  ctx.font = `11px ${FONT}`;
+  ctx.textAlign = 'left';
+  ctx.fillText(state.ship.fuel < 20 ? 'LOW FUEL — DOCK AT RELAY K-7' : 'SSV HALCYON · SURVEY SKIFF', x + 12, y + 84);
+}
+
+function paintLog(ctx, state) {
   const x = 16, y = VIEW_H - 148, w = 430, h = 132;
   panel(ctx, x, y, w, h);
   ctx.fillStyle = COLORS.accent;
@@ -173,7 +178,7 @@ function drawLog(ctx, state) {
   }
 }
 
-function drawPrompt(ctx, state) {
+function paintPrompt(ctx, state) {
   const p = state.prompt;
   if (!p || state.showMap) return;
   ctx.font = `bold 14px ${FONT}`;
@@ -185,7 +190,7 @@ function drawPrompt(ctx, state) {
   ctx.fillText(p, VIEW_W / 2, y + 20);
 }
 
-function drawBanner(ctx, state, time) {
+function paintBanner(ctx, state, time) {
   if (!state.banner || time > state.banner.until) return;
   const a = Math.min(1, (state.banner.until - time) * 2);
   ctx.save();
@@ -207,7 +212,7 @@ function drawBanner(ctx, state, time) {
   ctx.restore();
 }
 
-function drawSystemMap(ctx, state) {
+function paintSystemMap(ctx, state) {
   ctx.fillStyle = 'rgba(3, 6, 16, 0.88)';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   ctx.fillStyle = COLORS.accent;
@@ -264,7 +269,7 @@ function drawSystemMap(ctx, state) {
   ctx.fill();
 }
 
-function drawEndCard(ctx, state, won) {
+function paintEndCard(ctx, state, won) {
   ctx.fillStyle = 'rgba(3, 6, 16, 0.72)';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   const w = 560, h = 300, x = (VIEW_W - w) / 2, y = (VIEW_H - h) / 2;

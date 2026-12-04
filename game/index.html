@@ -7,12 +7,12 @@
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #04050d; }
   #game { position: fixed; inset: 0; margin: auto; display: block; touch-action: none; background: #04050d; }
-  /* Read aloud, never shown: the status line screen readers announce. */
+  /* Screen-reader status line: read aloud, never drawn. */
   #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 </style>
 </head>
 <body>
-<canvas id="game" width="1280" height="720" aria-label="Vela Drift: pilot the survey skiff SSV Halcyon through the Kestrel Reach, scan seven worlds, collect salvage and mind your fuel"></canvas>
+<canvas id="game" width="1280" height="720" aria-label="Vela Drift: fly the survey skiff SSV Halcyon through the Kestrel Reach, scan seven worlds, gather salvage and watch your fuel"></canvas>
 <p id="status" role="status" aria-live="polite"></p>
 <script type="module" src="./src/main.js"></script>
 </body>

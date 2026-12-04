@@ -1,11 +1,14 @@
-// Keyboard + mouse, in one place. WASD / arrows thrust, mouse aims, Space boosts,
-// E scans, M opens the system map, R restarts. Clicking a world also scans it.
+// Keyboard + mouse, in one place. WASD / arrows thrust, mouse aims, Space
+// boosts, E scans, M opens the system map, R restarts. Clicking a world
+// scans it from range; clicking empty space just aims the ship.
 
 export function makeInput(canvas) {
-  const keys = new Set();
+  const held = new Set();
   const input = {
-    thrust: false, boost: false, scanKey: false, mapKey: false, restartKey: false,
+    thrust: false, boost: false,
+    scanKey: false, mapKey: false, restartKey: false,
     mouseX: 0, mouseY: 0, mouseDown: false, clicked: null,
+    clickedScan: false,
     aimAngle(ship) {
       // Aim at the mouse when it has moved; otherwise hold the ship's heading.
       if (this.mouseX === 0 && this.mouseY === 0) return ship.angle;
@@ -18,26 +21,32 @@ export function makeInput(canvas) {
 
   const KEYMAP = {
     KeyW: 'thrust', ArrowUp: 'thrust',
-    KeyS: 'thrustBack', ArrowDown: 'thrustBack',
+    KeyS: 'thrust', ArrowDown: 'thrust',
     Space: 'boost', KeyE: 'scan', KeyM: 'map', KeyR: 'restart',
   };
+
+  function refreshThrust() {
+    input.thrust =
+      held.has('KeyW') || held.has('ArrowUp') ||
+      held.has('KeyS') || held.has('ArrowDown');
+  }
 
   window.addEventListener('keydown', (e) => {
     if (e.repeat) return;
     const action = KEYMAP[e.code];
     if (!action) return;
     e.preventDefault();
-    keys.add(e.code);
-    if (action === 'thrust' || action === 'thrustBack') input.thrust = true;
+    held.add(e.code);
+    if (action === 'thrust') refreshThrust();
     if (action === 'boost') input.boost = true;
     if (action === 'scan') input.scanKey = true;
     if (action === 'map') input.mapKey = true;
     if (action === 'restart') input.restartKey = true;
   });
   window.addEventListener('keyup', (e) => {
-    keys.delete(e.code);
+    held.delete(e.code);
     if (e.code === 'KeyW' || e.code === 'ArrowUp' || e.code === 'KeyS' || e.code === 'ArrowDown') {
-      input.thrust = keys.has('KeyW') || keys.has('ArrowUp') || keys.has('KeyS') || keys.has('ArrowDown');
+      refreshThrust();
     }
     if (e.code === 'Space') input.boost = false;
   });
@@ -53,7 +62,7 @@ export function makeInput(canvas) {
   });
   window.addEventListener('mouseup', () => { input.mouseDown = false; });
   window.addEventListener('blur', () => {
-    keys.clear();
+    held.clear();
     input.thrust = false;
     input.boost = false;
   });

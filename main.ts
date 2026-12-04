@@ -1,6 +1,7 @@
-// Vela Drift — entrypoint. Copies the game and its screenshots into the output
-// directory and writes dossier.json with the kit's buildDossier, exactly as the
-// scorer rebuilds it. Node 22 standard library only; no install, no network.
+// Vela Drift — entrypoint. Copies the game and its screenshots into the
+// output directory and writes dossier.json with the kit's buildDossier,
+// exactly as the scorer rebuilds it. Node 22 standard library only;
+// no install, no network.
 
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';

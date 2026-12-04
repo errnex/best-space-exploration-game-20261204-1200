@@ -1,4 +1,4 @@
-// Seeded random numbers (mulberry32) so a screenshot seed replays the same sky.
+// Seeded randomness (mulberry32) so ?seed=N replays the same sky every time.
 
 export function makeRng(seed) {
   let a = seed >>> 0;
@@ -11,10 +11,10 @@ export function makeRng(seed) {
   };
 }
 
-export function pick(rng, arr) {
+export function pickFrom(rng, arr) {
   return arr[Math.floor(rng() * arr.length)];
 }
 
-export function range(rng, min, max) {
+export function rangeBetween(rng, min, max) {
   return min + rng() * (max - min);
 }

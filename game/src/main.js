@@ -45,10 +45,16 @@ const state = {
 
 let lastNow = performance.now();
 let statusTick = 0;
+let framesDrawn = 0;
+
+function clockStamp() {
+  const m = Math.floor(state.time / 60);
+  const s = Math.floor(state.time % 60);
+  return `T+${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
 
 function addLog(msg, hot = false) {
-  const t = `T+${String(Math.floor(state.time / 60)).padStart(2, '0')}:${String(Math.floor(state.time % 60)).padStart(2, '0')}`;
-  state.log.push({ t, msg, hot });
+  state.log.push({ t: clockStamp(), msg, hot });
   if (state.log.length > 40) state.log.shift();
 }
 
@@ -84,36 +90,35 @@ function nearestScannable() {
   return { planet: best, dist: bestD };
 }
 
-function tryScan(dt) {
+function runScan(dt) {
   const { planet, dist } = nearestScannable();
   const want = state.input.scanKey || state.input.clickedScan;
-  if (planet && dist <= state.scanRange && want && !state.won && !state.adrift) {
-    if (state.scanTarget !== planet) {
-      state.scanTarget = planet;
-      state.scanProgress = 0;
-      playScan();
-    }
-    state.scanProgress += dt / SHIP_TUNING.scanTime;
-    if (state.scanProgress >= 1) {
-      planet.scanned = true;
-      state.scannedCount++;
-      state.data += planet.yield;
-      state.missionProgress[`scan-${planet.id}`] = 1;
-      state.missionProgress['data-500'] = Math.min(500, state.data);
-      addLog(`Surveyed ${planet.name} — ${planet.blurb} +${planet.yield} data`, true);
-      setBanner(`${planet.name} SURVEYED`, `${planet.blurb} · +${planet.yield} survey data`, true);
-      playSurveyDone();
-      state.scanTarget = null;
-      state.scanProgress = 0;
-      refreshMissions();
-    }
+  if (!planet || dist > state.scanRange || !want || state.won || state.adrift) {
+    state.scanTarget = null;
+    state.scanProgress = 0;
     return;
   }
+  if (state.scanTarget !== planet) {
+    state.scanTarget = planet;
+    state.scanProgress = 0;
+    playScan();
+  }
+  state.scanProgress += dt / SHIP_TUNING.scanTime;
+  if (state.scanProgress < 1) return;
+  planet.scanned = true;
+  state.scannedCount++;
+  state.data += planet.yield;
+  state.missionProgress[`scan-${planet.id}`] = 1;
+  state.missionProgress['data-500'] = Math.min(500, state.data);
+  addLog(`Surveyed ${planet.name} — ${planet.blurb} +${planet.yield} data`, true);
+  setBanner(`${planet.name} SURVEYED`, `${planet.blurb} · +${planet.yield} survey data`, true);
+  playSurveyDone();
   state.scanTarget = null;
   state.scanProgress = 0;
+  refreshMissions();
 }
 
-function updatePickups() {
+function collectSalvage() {
   for (const n of state.world.nodes) {
     if (n.taken) continue;
     const d = Math.hypot(state.ship.x - n.x, state.ship.y - n.y);
@@ -131,42 +136,39 @@ function updatePickups() {
   }
 }
 
-function updateDocking(dt) {
+function refuelAtRelay(dt) {
   const relay = state.world.sites.find((s) => s.id === 'relay');
   const d = Math.hypot(state.ship.x - relay.x, state.ship.y - relay.y);
-  if (d < SHIP_TUNING.dockRange) {
-    if (state.ship.fuel < SHIP_TUNING.fuelMax) {
-      state.ship.fuel = Math.min(SHIP_TUNING.fuelMax, state.ship.fuel + 26 * dt);
-      state.prompt = 'DOCKED AT RELAY K-7 — REFUELLING…';
-      if (state.missionProgress['dock-relay'] === 0) {
-        state.missionProgress['dock-relay'] = 1;
-        addLog('Docked RELAY K-7 — tanks refuelled', true);
-        playDock();
-        refreshMissions();
-      }
-    } else {
-      state.prompt = 'DOCKED AT RELAY K-7 — TANKS FULL';
+  if (d >= SHIP_TUNING.dockRange) return false;
+  if (state.ship.fuel < SHIP_TUNING.fuelMax) {
+    state.ship.fuel = Math.min(SHIP_TUNING.fuelMax, state.ship.fuel + 26 * dt);
+    state.prompt = 'DOCKED AT RELAY K-7 — REFUELLING…';
+    if (state.missionProgress['dock-relay'] === 0) {
+      state.missionProgress['dock-relay'] = 1;
+      addLog('Docked RELAY K-7 — tanks refuelled', true);
+      playDock();
+      refreshMissions();
     }
-    return true;
+  } else {
+    state.prompt = 'DOCKED AT RELAY K-7 — TANKS FULL';
   }
-  return false;
+  return true;
 }
 
-function updateBelt() {
+function chartBelt() {
   const belt = state.world.sites.find((s) => s.id === 'belt');
   const d = Math.hypot(state.ship.x - belt.x, state.ship.y - belt.y);
-  if (d < belt.r && state.missionProgress['scan-belt'] === 0) {
-    state.missionProgress['scan-belt'] = 1;
-    state.data += 120;
-    state.missionProgress['data-500'] = Math.min(500, state.data);
-    addLog('Charted SHATTERED BELT — anomaly wreck logged', true);
-    setBanner('SHATTERED BELT CHARTED', 'Anomaly wreck logged · +120 survey data', true);
-    playSurveyDone();
-    refreshMissions();
-  }
+  if (d >= belt.r || state.missionProgress['scan-belt'] !== 0) return;
+  state.missionProgress['scan-belt'] = 1;
+  state.data += 120;
+  state.missionProgress['data-500'] = Math.min(500, state.data);
+  addLog('Charted SHATTERED BELT — anomaly wreck logged', true);
+  setBanner('SHATTERED BELT CHARTED', 'Anomaly wreck logged · +120 survey data', true);
+  playSurveyDone();
+  refreshMissions();
 }
 
-function updatePrompt() {
+function refreshPrompt() {
   if (state.won || state.adrift || state.showMap) return;
   if (state.scanTarget) {
     state.prompt = `SCANNING ${state.scanTarget.name} — HOLD POSITION`;
@@ -179,6 +181,44 @@ function updatePrompt() {
     state.prompt = `FLY TO ${planet.name} — ${Math.round(dist)}u AWAY · FUEL ${Math.round(state.ship.fuel)}%`;
   } else {
     state.prompt = 'ALL WORLDS SURVEYED — COLLECT SALVAGE OR DOCK AT RELAY K-7';
+  }
+}
+
+function handleClick() {
+  const input = state.input;
+  if (!input.clicked) return;
+  const rect = canvas.getBoundingClientRect();
+  const sx = (input.clicked.x - rect.left) * (VIEW_W / rect.width);
+  const sy = (input.clicked.y - rect.top) * (VIEW_H / rect.height);
+  for (const p of state.world.planets) {
+    const sp = worldToScreen(state.cam, p.x, p.y);
+    if (Math.hypot(sx - sp.x, sy - sp.y) < Math.max(30, p.r * state.cam.zoom)) {
+      input.clickedScan = true;
+      break;
+    }
+  }
+  input.clicked = null;
+}
+
+function keepOutOfPlanets() {
+  // Planets are solid: slide along the surface instead of flying through one.
+  // (Skipped in frozen screenshot setups so the composition never moves.)
+  if (state.frozen) return;
+  for (const p of state.world.planets) {
+    const dx = state.ship.x - p.x;
+    const dy = state.ship.y - p.y;
+    const d = Math.hypot(dx, dy);
+    const min = p.r + 24;
+    if (d < min && d > 0.01) {
+      const nx = dx / d, ny = dy / d;
+      state.ship.x = p.x + nx * min;
+      state.ship.y = p.y + ny * min;
+      const radial = state.ship.vx * nx + state.ship.vy * ny;
+      if (radial < 0) {
+        state.ship.vx -= radial * nx;
+        state.ship.vy -= radial * ny;
+      }
+    }
   }
 }
 
@@ -200,51 +240,18 @@ function update(dt) {
     return;
   }
 
-  // Click a world to scan it from range; click empty space to aim the ship.
-  if (input.clicked) {
-    const rect = canvas.getBoundingClientRect();
-    const sx = (input.clicked.x - rect.left) * (VIEW_W / rect.width);
-    const sy = (input.clicked.y - rect.top) * (VIEW_H / rect.height);
-    for (const p of state.world.planets) {
-      const sp = worldToScreen(state.cam, p.x, p.y);
-      if (Math.hypot(sx - sp.x, sy - sp.y) < Math.max(30, p.r * state.cam.zoom)) {
-        input.clickedScan = true;
-        break;
-      }
-    }
-    input.clicked = null;
-  }
+  handleClick();
 
   if (!state.frozen) updateShip(state.ship, input, dt);
   input.clickedScan = false;
-
-  // Planets are solid: slide along the surface instead of flying through one.
-  // (Skipped in frozen screenshot setups so the composition never moves.)
-  if (!state.frozen) {
-    for (const p of state.world.planets) {
-      const dx = state.ship.x - p.x;
-      const dy = state.ship.y - p.y;
-      const d = Math.hypot(dx, dy);
-      const min = p.r + 24;
-      if (d < min && d > 0.01) {
-        const nx = dx / d, ny = dy / d;
-        state.ship.x = p.x + nx * min;
-        state.ship.y = p.y + ny * min;
-        const radial = state.ship.vx * nx + state.ship.vy * ny;
-        if (radial < 0) {
-          state.ship.vx -= radial * nx;
-          state.ship.vy -= radial * ny;
-        }
-      }
-    }
-  }
+  keepOutOfPlanets();
 
   if (!state.frozen) {
-    tryScan(dt);
-    updatePickups();
-    const docked = updateDocking(dt);
-    if (!docked) updatePrompt();
-    updateBelt();
+    runScan(dt);
+    collectSalvage();
+    const docked = refuelAtRelay(dt);
+    if (!docked) refreshPrompt();
+    chartBelt();
   }
 
   // Fuel is the clock that matters: dry tanks mean a rescue, not a crash.
@@ -264,8 +271,7 @@ function update(dt) {
 }
 
 function restart() {
-  const keepSeed = seed;
-  const fresh = buildWorld(keepSeed);
+  const fresh = buildWorld(seed);
   state.world = fresh;
   state.ship = makeShip();
   state.cam.x = state.ship.x;
@@ -299,6 +305,9 @@ function frame(now) {
     drawScanBeam(ctx, state.cam, state.ship, state.scanTarget, state.scanProgress);
   }
   drawHud(ctx, state, state.cam, state.time);
+  framesDrawn++;
+  // A read-only ready flag for automated screenshots; the game never reads it.
+  if (framesDrawn === 3) window.__shotReady = true;
   statusTick++;
   if (statusTick % 30 === 0) {
     statusEl.textContent =
